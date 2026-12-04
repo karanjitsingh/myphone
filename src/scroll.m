@@ -1,4 +1,4 @@
-// Loaded into scrcpy: finger-drag scrolling, navigation keys, right-click menu, dark title bar.
+// Loaded into scrcpy: finger-drag scrolling, navigation keys, right-click menu.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #include <SDL3/SDL_events.h>
@@ -164,15 +164,12 @@ static bool SDLCALL filter(void *data, SDL_Event *e) {
     return true;
 }
 
+void dressWindow(NSWindow *w); // window.m
+
 static void style(NSWindow *w) {
     if (!(w.styleMask & NSWindowStyleMaskTitled)) return;
     if (w.isVisible) windowUp = YES;
-    if (w.titlebarAppearsTransparent) return;
-    w.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    w.titlebarAppearsTransparent = YES;
-    w.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
-    w.titleVisibility = NSWindowTitleHidden;
-    w.backgroundColor = [NSColor colorWithWhite:0.09 alpha:1];
+    dressWindow(w);
 }
 
 __attribute__((constructor)) static void setup(void) {

@@ -141,9 +141,7 @@ func showBridge(_ link: Link) {
     guard bridge == nil, let c = companion, c.lastFrame.width > 0 else { return }
     previousApp = NSWorkspace.shared.frontmostApplication
     wasFront = previousApp?.processIdentifier == mirror?.processIdentifier
-    var f = c.lastFrame
-    f.size.height += NSWindow.frameRect(forContentRect: .zero, styleMask: .titled).height
-    bridge = Bridge(frame: f, link: link, inFront: wasFront, above: c.windowNumber)
+    bridge = Bridge(frame: c.lastFrame, link: link, inFront: wasFront, above: c.windowNumber)
 }
 
 // Keeps the stand-in up until the new phone window has appeared.
@@ -200,9 +198,8 @@ func start(_ resume: Resume? = nil) {
         DispatchQueue.main.sync {
             // Leave room under the window for the navigation bar.
             guard let s = NSScreen.screens.first else { return }
-            let title = NSWindow.frameRect(forContentRect: .zero, styleMask: .titled).height
-            let top = s.frame.maxY - s.visibleFrame.maxY + title
-            let room = s.visibleFrame.height - title - NavBar.height - NavBar.gap * 2
+            let top = s.frame.maxY - s.visibleFrame.maxY + NavBar.lights
+            let room = s.visibleFrame.height - NavBar.lights - NavBar.height - NavBar.gap * 2
             let saved = (UserDefaults.standard.string(forKey: "window") ?? "").split(separator: " ").compactMap { Int($0) }
             if saved.count == 4, NSScreen.screens.contains(where: {
                 $0.frame.contains(NSPoint(x: CGFloat(saved[0] + saved[2] / 2), y: s.frame.height - CGFloat(saved[1]) - 10))

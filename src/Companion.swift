@@ -24,6 +24,9 @@ final class Companion: NSObject {
     private var awake: Process?
     private var navToken: Int32 = 0
     private var menuToken: Int32 = 0
+    private var hoverToken: Int32 = 0
+    private var hover = false
+    private var overAt = Date.distantPast
     private let prefs = UserDefaults.standard
     private(set) var lastFrame = NSRect.zero
     var windowNumber: Int? { phoneWindow()?.number }
@@ -74,13 +77,13 @@ final class Companion: NSObject {
         }
         panel = makePanel()
         bar = makePanel()
+        bar.alphaValue = 0
         super.init()
 
         let view = ClickView()
         view.wantsLayer = true
         view.layer?.backgroundColor = NSColor(white: 0.09, alpha: 1).cgColor
-        view.layer?.cornerRadius = 14
-        view.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        view.layer?.cornerRadius = NavBar.corner
         view.onClick = { [weak self] in self?.clicked() }
         titleLabel.font = .systemFont(ofSize: 20, weight: .semibold)
         titleLabel.textColor = .white
@@ -124,6 +127,7 @@ final class Companion: NSObject {
     func begin(paused startPaused: Bool) {
         paused = startPaused
         notify_register_check("local.myphone.nav", &navToken)
+        notify_register_check("local.myphone.hover.\(pid)", &hoverToken)
         notify_register_dispatch("local.myphone.menu", &menuToken, .main) { [weak self] _ in self?.openMenu() }
         buildMenu()
         applyAwake()
@@ -161,6 +165,8 @@ final class Companion: NSObject {
         setNavKeys(0)
         if let t = touches, t.isRunning { t.terminate() }
         if !switching { send("settings put secure show_ime_with_hard_keyboard 1") }
+        setHover(false)
+        notify_cancel(hoverToken)
         notify_cancel(navToken)
         notify_cancel(menuToken)
         if let a = awake, a.isRunning { a.terminate() }
@@ -348,9 +354,7 @@ final class Companion: NSObject {
             guard let n = w[kCGWindowNumber as String] as? Int,
                   let b = w[kCGWindowBounds as String] as? NSDictionary,
                   let r = CGRect(dictionaryRepresentation: b), r.width > 100, r.height > 100 else { continue }
-            let bar = NSScreen.screens.contains { $0.frame.size == r.size } ? 0
-                : NSWindow.frameRect(forContentRect: .zero, styleMask: .titled).height
-            return (n, NSRect(x: r.minX, y: screen.frame.height - r.maxY, width: r.width, height: r.height - bar))
+            return (n, NSRect(x: r.minX, y: screen.frame.height - r.maxY, width: r.width, height: r.height))
         }
         return nil
     }
@@ -368,7 +372,7 @@ final class Companion: NSObject {
     }
 
     private func place() {
-        guard let w = phoneWindow() else { panel.orderOut(nil); bar.orderOut(nil); return }
+        guard let w = phoneWindow() else { setHover(false); panel.orderOut(nil); bar.orderOut(nil); return }
         if w.frame != lastFrame { lastFrame = w.frame; movedAt = Date() }
         else if Date().timeIntervalSince(movedAt) > 0.5 { saveWindow() }
         if blank == .none {
@@ -377,13 +381,48 @@ final class Companion: NSObject {
             if panel.frame != w.frame { panel.setFrame(w.frame, display: true) }
             panel.order(.above, relativeTo: w.number)
         }
-        if prefs.bool(forKey: "hideNavBar") { bar.orderOut(nil); return }
+        checkHover(w.frame)
+        if prefs.bool(forKey: "hideNavBar") || (!hover && bar.alphaValue == 0) { bar.orderOut(nil); return }
         // Below the window, or over its bottom edge if there's no room on screen.
         var b = NSRect(x: w.frame.minX, y: w.frame.minY - NavBar.gap - NavBar.height, width: w.frame.width, height: NavBar.height)
         let screen = NSScreen.screens.first { $0.frame.contains(NSPoint(x: w.frame.midX, y: w.frame.midY)) }
         if let s = screen, b.minY < s.visibleFrame.minY { b.origin.y = w.frame.minY }
         if bar.frame != b { bar.setFrame(b, display: true) }
         bar.order(.above, relativeTo: blank == .none ? w.number : panel.windowNumber)
+    }
+
+    // The floating controls show while the mouse is over the phone, the controls or the space between them.
+    private func checkHover(_ phone: NSRect) {
+        let m = NSEvent.mouseLocation
+        var zone = phone
+        zone.size.height += NavBar.lights
+        if !prefs.bool(forKey: "hideNavBar") {
+            zone.origin.y -= NavBar.gap + NavBar.height
+            zone.size.height += NavBar.gap + NavBar.height
+        }
+        // Outside the picture, only keep them up; another app's window may be there.
+        if zone.contains(m) && (hover && !phone.contains(m) || isOurs(m)) { overAt = Date() }
+        setHover(Date().timeIntervalSince(overAt) < 0.35)
+    }
+
+    // Whether the frontmost window under the mouse belongs to My Phone or the phone window.
+    private func isOurs(_ p: NSPoint) -> Bool {
+        let n = NSWindow.windowNumber(at: p, belowWindowWithWindowNumber: 0)
+        guard n > 0, let w = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(n)) as? [[String: Any]])?.first,
+              let owner = w[kCGWindowOwnerPID as String] as? pid_t else { return false }
+        return owner == pid || owner == getpid()
+    }
+
+    private func setHover(_ on: Bool) {
+        guard on != hover else { return }
+        hover = on
+        notify_set_state(hoverToken, on ? 1 : 0) // the traffic lights are drawn by window.m
+        notify_post("local.myphone.hover.\(pid)")
+        bar.ignoresMouseEvents = !on
+        NSAnimationContext.runAnimationGroup { c in
+            c.duration = on ? 0.15 : 0.3
+            bar.animator().alphaValue = on ? 1 : 0
+        }
     }
 
     private func send(_ command: String) {

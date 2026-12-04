@@ -4,6 +4,8 @@ import AppKit
 final class NavBar: NSView {
     static let height: CGFloat = 44
     static let gap: CGFloat = 6
+    static let lights: CGFloat = 32 // room above the phone for the floating traffic lights; see window.m
+    static let corner: CGFloat = 16 // matches the phone window
     private let onKey: (String) -> Void
     var onRightClick: (() -> Void)?
     override func rightMouseDown(with event: NSEvent) { onRightClick?() }
