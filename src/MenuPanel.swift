@@ -11,6 +11,7 @@ final class MenuModel: ObservableObject {
 }
 
 struct MenuView: View {
+    static let radius: CGFloat = 20
     @ObservedObject var model: MenuModel
 
     var body: some View {
@@ -18,7 +19,7 @@ struct MenuView: View {
             VolumeSlider(value: model.volume ?? 0, ready: model.volume != nil) { model.volume = $0; model.onVolume($0) }
                 .padding(.bottom, 4)
             Row(icon: "dock.rectangle", title: "Navigation bar", on: model.navBar, color: .blue, action: model.onNavBar)
-            Row(icon: "sun.max.fill", title: "Keep phone awake", on: model.awake, color: .orange, action: model.onAwake)
+            Row(icon: "sun.max.fill", title: "Keep awake", on: model.awake, color: .orange, action: model.onAwake)
             Row(icon: "iphone.slash", title: "Phone screen off", on: model.screenOff, color: .indigo, action: model.onScreenOff)
             Row(icon: "lock.fill", title: "Lock phone", on: nil, color: .red, action: model.onLock)
         }
@@ -30,7 +31,7 @@ struct MenuView: View {
 
 private final class Hover: ObservableObject { @Published var on = false }
 
-private struct Row: View {
+struct Row: View {
     let icon: String, title: String
     let on: Bool? // nil for a plain button
     let color: Color
@@ -48,7 +49,7 @@ private struct Row: View {
                 Text(title).font(.system(size: 13, weight: .medium)).foregroundColor(.white)
                 Spacer(minLength: 0)
                 if let on = on {
-                    Text(on ? "On" : "Off").font(.system(size: 12)).foregroundColor(.white.opacity(0.55))
+                    Switch(on: on, color: color)
                 }
             }
             .padding(.horizontal, 8).padding(.vertical, 5)
@@ -56,7 +57,27 @@ private struct Row: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityValue(on.map { $0 ? "On" : "Off" } ?? "")
         .onHover { hover.on = $0 }
+    }
+}
+
+private struct Switch: View {
+    let on: Bool
+    let color: Color
+
+    var body: some View {
+        Capsule()
+            .fill(on ? color : Color.white.opacity(0.2))
+            .frame(width: 36, height: 21)
+            .overlay(
+                Circle()
+                    .fill(Color.white)
+                    .shadow(color: .black.opacity(0.25), radius: 1.5, y: 1)
+                    .frame(width: 17, height: 17)
+                    .offset(x: on ? 7.5 : -7.5)
+            )
+            .animation(.spring(response: 0.25, dampingFraction: 0.8), value: on)
     }
 }
 
@@ -98,9 +119,11 @@ private final class KeyPanel: NSPanel {
 final class MenuPanel {
     private let panel: NSPanel
     private var monitors: [Any] = []
+    private var closedAt = Date.distantPast
+    var justClosed: Bool { Date().timeIntervalSince(closedAt) < 0.3 }
 
-    init(model: MenuModel) {
-        let host = NSHostingView(rootView: MenuView(model: model))
+    init<V: View>(_ view: V) {
+        let host = NSHostingView(rootView: view)
         let size = host.fittingSize
         panel = KeyPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
@@ -115,20 +138,18 @@ final class MenuPanel {
         blur.material = .hudWindow
         blur.blendingMode = .behindWindow
         blur.state = .active
-        blur.wantsLayer = true
-        blur.layer?.cornerRadius = 20
-        blur.layer?.cornerCurve = .continuous
-        blur.layer?.masksToBounds = true
+        blur.maskImage = roundedMask(MenuView.radius)
         host.frame = blur.bounds
         host.autoresizingMask = [.width, .height]
         blur.addSubview(host)
         panel.contentView = blur
     }
 
-    func open() {
+    // Opens at the pointer unless given a position.
+    func open(topLeft: NSPoint? = nil) {
         close()
         let m = NSEvent.mouseLocation, s = panel.frame.size
-        var o = NSPoint(x: m.x + 2, y: m.y - s.height - 2)
+        var o = topLeft.map { NSPoint(x: $0.x, y: $0.y - s.height) } ?? NSPoint(x: m.x + 2, y: m.y - s.height - 2)
         if let v = NSScreen.screens.first(where: { $0.frame.contains(m) })?.visibleFrame {
             o.x = min(max(o.x, v.minX + 8), v.maxX - s.width - 8)
             o.y = min(max(o.y, v.minY + 8), v.maxY - s.height - 8)
@@ -153,6 +174,7 @@ final class MenuPanel {
     func close() {
         monitors.forEach { NSEvent.removeMonitor($0) }
         monitors = []
+        if panel.isVisible { closedAt = Date() }
         panel.orderOut(nil)
     }
 }

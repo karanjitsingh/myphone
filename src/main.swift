@@ -1,8 +1,27 @@
 import AppKit
+import notify
 
 let bin = "/opt/homebrew/bin/"
+// Launch options: --background opens only the menu bar icon; --view-only mirrors without sound or control.
+let viewOnly = CommandLine.arguments.contains("--view-only")
 var mirror: Process?
 var companion: Companion?
+var watcher: ConnectionWatcher?
+var bridge: Bridge?
+var busy = false // opening, open or switching
+var switching = false // moving to another connection
+var replaced = Set<pid_t>() // scrcpy processes a newer one has taken over from
+
+// What to carry over when the connection changes.
+struct Resume {
+    var phone: String
+    var paused: Bool
+    var frontmost: Bool
+    var previousApp: NSRunningApplication?
+    var tries = 0
+    var old: Process? // still on screen, frozen on its last picture
+    var avoid: String? // the connection that just dropped
+}
 
 func makeProcess(_ tool: String, _ args: [String]) -> Process {
     let p = Process()
@@ -17,16 +36,36 @@ func makeProcess(_ tool: String, _ args: [String]) -> Process {
     return p
 }
 
-func quiet(_ args: [String]) {
-    let p = makeProcess("adb", args)
+func pkill(_ args: [String]) {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+    p.arguments = args
     if (try? p.run()) != nil { p.waitUntilExit() }
 }
 
-func lines(_ args: [String]) -> [[String]] {
+// After the Mac sleeps, adb can wait forever on a connection that no longer works.
+func limit(_ p: Process, _ seconds: Double) {
+    DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { if p.isRunning { p.terminate() } }
+}
+
+func quiet(_ args: [String], timeout: Double = 15) {
+    let p = makeProcess("adb", args)
+    if (try? p.run()) != nil { limit(p, timeout); p.waitUntilExit() }
+}
+
+// False if adb lists the phone but it doesn't answer; that also resets the connection.
+func answers(_ serial: String) -> Bool {
+    if lines(["-s", serial, "shell", "echo ok"], timeout: 4).first?.first == "ok" { return true }
+    quiet(["-s", serial, "reconnect"], timeout: 4)
+    return false
+}
+
+func lines(_ args: [String], timeout: Double = 10) -> [[String]] {
     let p = makeProcess("adb", args)
     let pipe = Pipe()
     p.standardOutput = pipe
     guard (try? p.run()) != nil else { return [] }
+    limit(p, timeout)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     p.waitUntilExit()
     return String(decoding: data, as: UTF8.self).split(separator: "\n")
@@ -34,45 +73,117 @@ func lines(_ args: [String]) -> [[String]] {
 }
 
 // Returns a ready device's serial, or whether one is waiting for approval.
-func findPhone() -> (serial: String?, unauthorized: Bool) {
+func findPhone(_ phone: String?, avoid: String? = nil) -> (serial: String?, unauthorized: Bool) {
     quiet(["start-server"])
-    var unauthorized = false
-    for attempt in 0..<12 {
+    var unauthorized = false, dead = 0
+    for attempt in 0..<24 {
         let devices = lines(["devices"]).filter { $0.count >= 2 }
-        if let d = devices.first(where: { $0[1] == "device" }) { return (d[0], false) }
+        // A dropped connection can stay listed for a moment.
+        let ready = devices.filter { $0[1] == "device" && (attempt > 5 || $0[0] != avoid) && (phone == nil || belongs($0[0], to: phone!)) }
+        if let d = ready.min(by: { rank($0[0]) < rank($1[0]) }) {
+            if answers(d[0]) { return (d[0], false) }
+            dead += 1
+            if dead == 3 { break }
+            Thread.sleep(forTimeInterval: 1.5)
+            continue
+        }
         unauthorized = devices.contains { $0[1] == "unauthorized" }
         // adb normally reconnects to paired phones by itself; nudge it if not.
-        if attempt >= 3 {
+        if attempt >= 6 && attempt % 2 == 0 {
             for s in lines(["mdns", "services"]) where s.count >= 3 && s[1].contains("_adb-tls-connect") {
                 quiet(["connect", s[2]])
             }
         }
-        Thread.sleep(forTimeInterval: 1)
+        Thread.sleep(forTimeInterval: 0.5)
     }
     return (nil, unauthorized)
 }
 
 func ask(_ title: String, _ text: String) {
     DispatchQueue.main.async {
-        NSApp.setActivationPolicy(.regular)
+        bridge?.close()
+        bridge = nil
+        switching = false
+        if let p = mirror, replaced.contains(p.processIdentifier) { close(p) }
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
         a.messageText = title
         a.informativeText = text
         a.addButton(withTitle: "Try Again")
-        a.addButton(withTitle: "Quit")
-        if a.runModal() == .alertFirstButtonReturn { start() } else { NSApp.terminate(nil) }
+        a.addButton(withTitle: "Cancel")
+        if a.runModal() == .alertFirstButtonReturn { start() } else { busy = false }
     }
 }
 
-func start() {
+var wasFront = false
+var previousApp: NSRunningApplication?
+
+func close(_ p: Process) {
+    if p.isRunning { p.terminate() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
+}
+
+// Called when the connection drops or a better one appears. The old window stays up, blurred, until the new one is ready.
+func switchConnection(_ link: Link, from serial: String, phone: String) {
+    guard !switching, let p = mirror, p.isRunning, let c = companion else { return }
+    switching = true
+    showBridge(link)
+    replaced.insert(p.processIdentifier)
+    watcher?.stop()
+    watcher = nil
+    let r = Resume(phone: phone, paused: c.paused, frontmost: wasFront, previousApp: previousApp, old: p, avoid: link == .cable ? nil : serial)
+    c.end(switching: true)
+    companion = nil
+    start(r)
+}
+
+func showBridge(_ link: Link) {
+    guard bridge == nil, let c = companion, c.lastFrame.width > 0 else { return }
+    previousApp = NSWorkspace.shared.frontmostApplication
+    wasFront = previousApp?.processIdentifier == mirror?.processIdentifier
+    var f = c.lastFrame
+    f.size.height += NSWindow.frameRect(forContentRect: .zero, styleMask: .titled).height
+    bridge = Bridge(frame: f, link: link, inFront: wasFront, above: c.windowNumber)
+}
+
+// Keeps the stand-in up until the new phone window has appeared.
+func finishSwitch(_ r: Resume, link: Link, waited: Double = 0) {
+    guard let window = companion?.windowNumber else {
+        if waited > 10 || companion == nil { // didn't start; the exit handler retries or asks
+            if waited > 10 { bridge?.close(); bridge = nil; switching = false; if let o = r.old { close(o) } }
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { finishSwitch(r, link: link, waited: waited + 0.02) }
+        return
+    }
+    bridge?.keep(above: window)
+    switching = false
+    if let o = r.old { close(o) }
+    if !r.frontmost { r.previousApp?.activate(options: []) }
+    let b = bridge
+    b?.finish(link: link) { if bridge === b { bridge = nil } }
+    // The old session turns the phone's screen back on as it closes.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+        if companion?.paused == false, UserDefaults.standard.bool(forKey: "screenOff") { notify_post("local.myphone.screenoff") }
+    }
+}
+
+// Opens the phone window, or brings it forward.
+func openPhone() {
+    if let p = mirror, p.isRunning { notify_post("local.myphone.focus"); return }
+    guard !busy else { return }
+    busy = true
+    start()
+}
+
+func start(_ resume: Resume? = nil) {
     DispatchQueue.global().async {
         guard FileManager.default.isExecutableFile(atPath: bin + "scrcpy"),
               FileManager.default.isExecutableFile(atPath: bin + "adb") else {
             ask("scrcpy is missing", "Install scrcpy and android-platform-tools with Homebrew, then try again.")
             return
         }
-        let found = findPhone()
+        let found = findPhone(resume?.phone, avoid: resume?.avoid)
         guard let serial = found.serial else {
             if found.unauthorized {
                 ask("Approve this Mac on your phone", "Unlock your phone and tap Allow on the USB debugging prompt. If there's no prompt, unplug the cable and plug it back in.")
@@ -81,8 +192,11 @@ func start() {
             }
             return
         }
+        let phone = resume?.phone ?? phoneID(serial)
+        if !phone.isEmpty { UserDefaults.standard.set(phone, forKey: "phone") }
         var args = ["--serial", serial, "--window-title", "My Phone",
-                    "--max-size=1920", "--max-fps=60", "--video-bit-rate=6M", "--keyboard=uhid"]
+                    "--max-size=1920", "--max-fps=60", "--video-bit-rate=6M"]
+        args += viewOnly ? ["--no-control", "--no-audio", "--no-power-on"] : ["--keyboard=uhid"]
         DispatchQueue.main.sync {
             // Leave room under the window for the navigation bar.
             guard let s = NSScreen.screens.first else { return }
@@ -98,7 +212,7 @@ func start() {
                 args += ["--window-y=\(Int(top))", "--window-height=\(Int(room))"]
             }
         }
-        if UserDefaults.standard.bool(forKey: "screenOff") { args += ["--turn-screen-off"] }
+        if !viewOnly, resume?.paused != true, UserDefaults.standard.bool(forKey: "screenOff") { args += ["--turn-screen-off"] }
         let p = makeProcess("scrcpy", args)
         if let icons = Bundle.main.resourcePath { p.environment?["SCRCPY_ICON_DIR"] = icons + "/icons" }
         if let lib = Bundle.main.path(forResource: "scroll", ofType: "dylib") {
@@ -107,42 +221,92 @@ func start() {
             let speed = UserDefaults.standard.double(forKey: "scroll")
             p.environment?["MYPHONE_SCROLL"] = String(speed > 0 ? speed : 1.0)
         }
+        if resume?.frontmost == false { p.environment?["SDL_WINDOW_ACTIVATE_WHEN_SHOWN"] = "0" }
+        // Freezing the last picture relies on this version's internals.
+        if URL(fileURLWithPath: bin + "scrcpy").resolvingSymlinksInPath().path.contains("/5.0.1/") { p.environment?["MYPHONE_FREEZE"] = "1" }
+        // Stop the old session on the phone first, so the two don't compete for sound.
+        if resume?.old != nil { quiet(["-s", serial, "shell", "pkill -f '[c]om.genymobile.scrcpy.Server'; sleep 0.3"]) }
+        let launched = Date()
         do { try p.run() } catch {
             ask("Couldn't start scrcpy", error.localizedDescription)
             return
         }
-        DispatchQueue.main.async {
+        DispatchQueue.main.sync {
             mirror = p
-            NSApp.setActivationPolicy(.accessory) // scrcpy shows its own Dock icon
             companion = Companion(serial: serial, pid: p.processIdentifier)
-            companion?.begin()
+            companion?.begin(paused: resume?.paused ?? false)
+            watcher = ConnectionWatcher(serial: serial, phone: phone, pid: p.processIdentifier) { switchConnection($0, from: serial, phone: phone) }
+            if let r = resume { finishSwitch(r, link: isWifi(serial) ? .wifi : .cable) }
         }
         p.waitUntilExit()
-        DispatchQueue.main.async { companion?.end(); companion = nil }
-        if p.terminationReason == .exit && p.terminationStatus == 1 {
+        let status = p.terminationReason == .exit ? p.terminationStatus : 0
+        let ranFor = Date().timeIntervalSince(launched)
+        var next: Resume?
+        var taken = false
+        DispatchQueue.main.sync {
+            if replaced.remove(p.processIdentifier) != nil { taken = true; return }
+            watcher?.stop()
+            watcher = nil
+            // 2 means the phone disconnected; 1 can too, if it had been working.
+            let tries = ranFor > 5 ? 0 : (resume?.tries ?? 0) + 1
+            if status == 2 || (status == 1 && ranFor > 5) || (resume != nil && status == 1 && tries <= 3) {
+                if bridge == nil { showBridge(.searching) }
+                next = Resume(phone: phone, paused: companion?.paused ?? false, frontmost: wasFront, previousApp: previousApp,
+                              tries: tries, old: ranFor > 5 ? nil : resume?.old)
+            }
+            companion?.end(switching: next != nil)
+            companion = nil
+        }
+        if taken { return }
+        if let n = next {
+            if n.tries > 1 { Thread.sleep(forTimeInterval: 1) }
+            start(n)
+        } else if status == 1 {
             ask("Couldn't open your phone", "Unlock your phone, check it's still connected, and try again.")
         } else {
-            DispatchQueue.main.async { NSApp.terminate(nil) }
+            DispatchQueue.main.async { busy = false } // stay in the menu bar
         }
     }
 }
 
 class Delegate: NSObject, NSApplicationDelegate {
-    func applicationDidFinishLaunching(_ n: Notification) { start() }
-    func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows f: Bool) -> Bool {
-        if let p = mirror, p.isRunning {
-            NSRunningApplication(processIdentifier: p.processIdentifier)?.activate(options: [.activateAllWindows])
+    func applicationDidFinishLaunching(_ n: Notification) {
+        // adb helpers outlive a killed app and would keep polling the phone, so clear any left from last time.
+        pkill(["-P", "1", "-f", "adb -s .* shell (while|logcat -b events|-tt getevent)"])
+        signal(SIGTERM, SIG_IGN)
+        term.setEventHandler {
+            pkill(["-P", "\(getpid())", "-x", "adb"])
+            exit(0)
         }
+        term.resume()
+        status = StatusItem()
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: nil) { _ in
+            DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
+                guard let phone = UserDefaults.standard.string(forKey: "phone") else { return }
+                for d in lines(["devices"]) where d.count >= 2 && d[1] == "device" && isWifi(d[0]) && belongs(d[0], to: phone) {
+                    logger.notice("woke up, phone answers: \(answers(d[0]))")
+                }
+            }
+        }
+        if !CommandLine.arguments.contains("--background") { openPhone() }
+        if UserDefaults.standard.bool(forKey: "notify") { PhoneNotifications.shared.start() }
+    }
+    private var status: StatusItem?
+    private let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows f: Bool) -> Bool {
+        openPhone()
         return false
     }
     func applicationWillTerminate(_ n: Notification) {
+        PhoneNotifications.shared.stop()
+        watcher?.stop()
         companion?.end()
         if let p = mirror, p.isRunning { p.terminate() }
     }
 }
 
-UserDefaults.standard.register(defaults: ["screenOff": true])
+UserDefaults.standard.register(defaults: ["screenOff": true, "notify": true])
 let delegate = Delegate()
 NSApplication.shared.delegate = delegate
-NSApp.setActivationPolicy(.regular)
+NSApp.setActivationPolicy(.accessory)
 NSApp.run()

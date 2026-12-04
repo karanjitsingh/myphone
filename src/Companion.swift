@@ -5,7 +5,7 @@ import notify
 // blank picture, and turns three-finger swipes into Back / Home.
 final class Companion: NSObject {
     enum Blank { case none, asleep, passcode, hidden, paused }
-    private var paused = false
+    private(set) var paused = false
     private var current = Blank.none // what the phone itself reports
     private var touches: Process?
     private var touchBuffer = ""
@@ -17,7 +17,7 @@ final class Companion: NSObject {
     private let panel: NSPanel
     private let bar: NSPanel
     private let model = MenuModel()
-    private lazy var menu = MenuPanel(model: model)
+    private lazy var menu = MenuPanel(MenuView(model: model))
     private var volumeMax = 15
     private var wantedVolume: Int?
     private var settingVolume = false
@@ -25,7 +25,8 @@ final class Companion: NSObject {
     private var navToken: Int32 = 0
     private var menuToken: Int32 = 0
     private let prefs = UserDefaults.standard
-    private var lastFrame = NSRect.zero
+    private(set) var lastFrame = NSRect.zero
+    var windowNumber: Int? { phoneWindow()?.number }
     private var movedAt = Date.distantPast
     private var tick = 0
     private let titleLabel = NSTextField(labelWithString: "")
@@ -120,14 +121,15 @@ final class Companion: NSObject {
         }
     }
 
-    func begin() {
+    func begin(paused startPaused: Bool) {
+        paused = startPaused
         notify_register_check("local.myphone.nav", &navToken)
         notify_register_dispatch("local.myphone.menu", &menuToken, .main) { [weak self] _ in self?.openMenu() }
         buildMenu()
         applyAwake()
         // Keep the phone's on-screen keyboard out of the way while the Mac's keyboard is in use.
         send("settings put secure show_ime_with_hard_keyboard 0")
-        watchTouches()
+        if paused { setNavKeys(2); show(.paused) } else { watchTouches() }
         let p = makeProcess("adb", ["-s", serial, "shell", Companion.script])
         let pipe = Pipe()
         p.standardOutput = pipe
@@ -148,16 +150,17 @@ final class Companion: NSObject {
         startSwipes { [weak self] s in self?.swiped(s) }
     }
 
-    func end() {
+    // When only the connection is changing, the phone is left as it is.
+    func end(switching: Bool = false) {
         timer?.invalidate()
         stopSwipes()
         menu.close()
         saveWindow()
         // Lock the phone, after scrcpy has finished restoring its screen. Not if it's in use.
-        if !paused && prefs.bool(forKey: "screenOff") { send("sleep 1.5\n" + Companion.lockScript) }
+        if !switching && !paused && prefs.bool(forKey: "screenOff") { send("sleep 1.5\n" + Companion.lockScript) }
         setNavKeys(0)
         if let t = touches, t.isRunning { t.terminate() }
-        send("settings put secure show_ime_with_hard_keyboard 1")
+        if !switching { send("settings put secure show_ime_with_hard_keyboard 1") }
         notify_cancel(navToken)
         notify_cancel(menuToken)
         if let a = awake, a.isRunning { a.terminate() }
@@ -265,7 +268,7 @@ final class Companion: NSObject {
     }
 
     private func sendVolume() {
-        guard !settingVolume, let v = wantedVolume else { return }
+        guard !viewOnly, !settingVolume, let v = wantedVolume else { return }
         wantedVolume = nil
         settingVolume = true
         let p = makeProcess("adb", ["-s", serial, "shell", "cmd media_session volume --stream 3 --set \(v)"])
@@ -298,8 +301,9 @@ final class Companion: NSObject {
     private func applyAwake() {
         if let a = awake, a.isRunning { a.terminate() }
         awake = nil
-        guard prefs.bool(forKey: "keepAwake") else { return }
+        guard !viewOnly, prefs.bool(forKey: "keepAwake") else { return }
         let p = makeProcess("adb", ["-s", serial, "shell", "while echo; do input keyevent 0; sleep 8; done"])
+        p.standardOutput = Pipe() // so the loop dies if this app does
         try? p.run()
         awake = p
     }
@@ -383,12 +387,14 @@ final class Companion: NSObject {
     }
 
     private func send(_ command: String) {
+        guard !viewOnly else { return }
         let p = makeProcess("adb", ["-s", serial, "shell", command])
         try? p.run()
     }
 
     // Reads the phone's real touchscreen and side button. Clicks from the Mac don't show up here.
     private func watchTouches() {
+        guard !viewOnly else { return }
         if let t = touches, t.isRunning { t.terminate() }
         touchBuffer = ""
         let p = makeProcess("adb", ["-s", serial, "shell", "-tt", "getevent -lq"])

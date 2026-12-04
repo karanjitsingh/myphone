@@ -1,6 +1,6 @@
 #!/bin/bash
 # ./build.sh          build build/My Phone.app
-# ./build.sh install  build, copy to /Applications and open it
+# ./build.sh install  build, copy to /Applications and open it (extra options go to the app)
 # Needs: brew install scrcpy && brew install --cask android-platform-tools
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -11,6 +11,8 @@ DEST="/Applications/My Phone.app"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$RES/icons" build/icon.iconset
 cp Info.plist "$APP/Contents/"
+
+cp phone/icon.jar "$RES/" # built from phone/AppIcon.java by phone/build.sh
 
 swiftc icon.swift -o build/icon
 build/icon build
@@ -30,5 +32,6 @@ if [ "${1:-}" = install ]; then
   # Delete first: overwriting a signed file in place makes macOS kill the app.
   rm -rf "$DEST"
   ditto "$APP" "$DEST"
-  open "$DEST"
+  shift
+  open "$DEST" --args "$@"
 fi

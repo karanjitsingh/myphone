@@ -68,7 +68,7 @@ static void scroll(id self, SEL cmd, NSEvent *e) {
 // Backspace = Back, Space = Home, Shift on its own = Recent apps, unless the user is typing.
 static int navToken = NOTIFY_TOKEN_INVALID;
 static double lastClick, lastTyped, shiftAt;
-static BOOL shiftAlone, backDown, spaceDown;
+static BOOL shiftAlone, backDown, spaceDown, freeze, windowUp;
 
 static double now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9; }
 
@@ -94,6 +94,19 @@ static void pushKeyMod(SDL_Keycode key, bool isDown, SDL_Keymod mod) {
 static void pushKey(SDL_Keycode key, bool isDown) { pushKeyMod(key, isDown, SDL_KMOD_LALT); }
 
 static bool SDLCALL filter(void *data, SDL_Event *e) {
+    // Closing the window also ends the connection; that isn't a drop.
+    if (e->type == SDL_EVENT_QUIT || e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) freeze = NO;
+    // When the connection drops, keep the last picture on screen and let My Phone take over.
+    // Event numbers from scrcpy 5.0.1: disconnected, demuxer error, controller error.
+    if (freeze && e->type >= SDL_EVENT_USER) {
+        Uint32 n = e->type - SDL_EVENT_USER;
+        if (windowUp && (n == 2 || n == 5 || n == 9)) {
+            char name[64];
+            snprintf(name, sizeof name, "local.myphone.lost.%d", getpid());
+            notify_post(name);
+            return false;
+        }
+    }
     if (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_TEXT_INPUT) {
         uint64_t state = 0;
         notify_get_state(navToken, &state);
@@ -152,7 +165,9 @@ static bool SDLCALL filter(void *data, SDL_Event *e) {
 }
 
 static void style(NSWindow *w) {
-    if (!(w.styleMask & NSWindowStyleMaskTitled) || w.titlebarAppearsTransparent) return;
+    if (!(w.styleMask & NSWindowStyleMaskTitled)) return;
+    if (w.isVisible) windowUp = YES;
+    if (w.titlebarAppearsTransparent) return;
     w.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     w.titlebarAppearsTransparent = YES;
     w.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
@@ -184,6 +199,7 @@ __attribute__((constructor)) static void setup(void) {
     });
     for (NSNotificationName n in @[NSWindowDidBecomeKeyNotification, NSWindowDidChangeOcclusionStateNotification])
         [NSNotificationCenter.defaultCenter addObserverForName:n object:nil queue:nil usingBlock:^(NSNotification *x) { style(x.object); }];
+    freeze = getenv("MYPHONE_FREEZE") != NULL;
     const char *s = getenv("MYPHONE_SCROLL");
     if (s && atof(s) > 0) speed = atof(s);
     Method m = class_getInstanceMethod(objc_getClass("SDL3Cocoa_WindowListener"), @selector(scrollWheel:));
