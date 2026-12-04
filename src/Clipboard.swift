@@ -95,7 +95,7 @@ final class Clipboard {
         let files = (b.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
         if let f = files.first {
             guard files.count == 1, let t = UTType(filenameExtension: f.pathExtension), t.conforms(to: .image) else {
-                files.forEach { drops?.send($0.path) } // not a picture, so it goes to Downloads
+                files.forEach { drops?.send($0.path) } // not a picture, so it goes to the From Mac folder
                 return
             }
             let end = f.pathExtension.lowercased()

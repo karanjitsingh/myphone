@@ -25,8 +25,9 @@ struct DropView: View {
     }
 }
 
-// Sends files dropped on the phone window to the phone's Downloads, and installs APKs.
+// Sends files dropped on the phone window to their own folder on the phone, and installs APKs.
 final class Drops {
+    private static let folder = "/sdcard/From Mac/" // in My Files > Internal storage
     private let serial: String
     private let name: Notification.Name
     private let model = DropModel()
@@ -98,8 +99,9 @@ final class Drops {
         let file = URL(fileURLWithPath: path).lastPathComponent, app = path.lowercased().hasSuffix(".apk")
         work.async { [self] in
             DispatchQueue.main.sync { show((app ? "Installing " : "Sending ") + file, .busy) }
-            let p = makeProcess("adb", ["-s", serial] + (app ? ["install", "-r", path] : ["push", path, "/sdcard/Download/"]))
+            let p = makeProcess("adb", ["-s", serial] + (app ? ["install", "-r", path] : ["push", path, Drops.folder]))
             var ok = false
+            if !app { quiet(["-s", serial, "shell", "mkdir -p '\(Drops.folder)'"]) }
             if (try? p.run()) != nil { p.waitUntilExit(); ok = p.terminationStatus == 0 }
             DispatchQueue.main.async { [self] in finished(file, app: app, ok: ok) }
         }
@@ -112,7 +114,7 @@ final class Drops {
         guard waiting == 0 else { return }
         if failed > 0 { show(sent + failed == 1 ? "Couldn't send \(file)" : "\(failed) of \(sent + failed) files couldn't be sent", .failed) }
         else if apps == sent { show(sent == 1 ? "App installed" : "\(sent) apps installed", .done) }
-        else { show(sent == 1 ? "Saved to Downloads" : "\(sent) files sent", .done) }
+        else { show(sent == 1 ? "Saved to From Mac folder" : "\(sent) files sent", .done) }
         hideSoon()
     }
 
