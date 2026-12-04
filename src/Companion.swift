@@ -421,7 +421,7 @@ final class Companion: NSObject {
         bar.order(.above, relativeTo: blank == .none ? w.number : panel.windowNumber)
     }
 
-    // The floating controls show while the mouse is over the phone, the controls or the space between them.
+    // The floating controls show while the phone is in focus, or the mouse is over it, the controls or the space between them.
     private func checkHover(_ phone: NSRect) {
         let m = NSEvent.mouseLocation
         var zone = phone
@@ -432,7 +432,8 @@ final class Companion: NSObject {
         }
         // Outside the picture, only keep them up; another app's window may be there.
         if zone.contains(m) && (hover && !phone.contains(m) || isOurs(m)) { overAt = Date() }
-        setHover(Date().timeIntervalSince(overAt) < 0.35)
+        let focused = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+        setHover(focused || Date().timeIntervalSince(overAt) < 0.35)
     }
 
     // Whether the frontmost window under the mouse belongs to My Phone or the phone window.

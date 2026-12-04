@@ -6,27 +6,16 @@ let logger = Logger(subsystem: "local.myphone", category: "app") // never logs n
 
 // Names of the phone's apps, remembered between launches.
 enum AppNames {
-    private static let lock = NSLock()
-    private static var refreshed = false
-
-    static func name(_ package: String, serial: String) -> String {
-        lock.lock()
-        defer { lock.unlock() }
+    // Call from one queue only. Nil if the phone has no proper name for it.
+    static func name(_ package: String, serial: String) -> String? {
         var names = UserDefaults.standard.dictionary(forKey: "appNames") as? [String: String] ?? [:]
-        if names[package] == nil && !refreshed {
-            refreshed = true
-            let p = makeProcess("scrcpy", ["--serial", serial, "--list-apps"])
-            let pipe = Pipe()
-            p.standardOutput = pipe
-            if (try? p.run()) != nil {
-                for line in String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n") {
-                    let w = line.split(separator: " ")
-                    if w.count >= 3, w[0] == "-" || w[0] == "*" { names[String(w.last!)] = w[1..<(w.count - 1)].joined(separator: " ") }
-                }
-                UserDefaults.standard.set(names, forKey: "appNames")
-            }
-        }
-        return names[package] ?? package
+        if let n = names[package] { return n }
+        guard let d = AppIcons.ask("AppName", package, serial) else { return nil }
+        let n = String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty, n != package else { return nil }
+        names[package] = n
+        UserDefaults.standard.set(names, forKey: "appNames")
+        return n
     }
 }
 
@@ -164,8 +153,9 @@ final class PhoneNotifications: NSObject, UNUserNotificationCenterDelegate {
         if shown[key] == title + "\n" + body || (shown[key] != nil && has("ONLY_ALERT_ONCE", 0x8)) { return }
         shown[key] = title + "\n" + body
         let c = UNMutableNotificationContent()
-        c.title = AppNames.name(package, serial: serial)
-        c.subtitle = title
+        let app = AppNames.name(package, serial: serial)
+        c.title = app ?? title
+        c.subtitle = app == nil ? "" : title
         c.body = String(body.prefix(400))
         c.sound = rings && !viewOnly ? .default : nil
         c.threadIdentifier = package
