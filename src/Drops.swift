@@ -80,7 +80,18 @@ final class Drops {
     }
 
     @objc private func dropped(_ n: Notification) {
-        guard let path = n.userInfo?["path"] as? String, FileManager.default.fileExists(atPath: path) else { return }
+        if let path = n.userInfo?["path"] as? String { send(path) }
+    }
+
+    // A short message, unless files are being sent.
+    func flash(_ text: String) {
+        guard waiting == 0 else { return }
+        show(text, .failed)
+        hideSoon()
+    }
+
+    func send(_ path: String) {
+        guard FileManager.default.fileExists(atPath: path) else { return }
         if waiting == 0 { sent = 0; failed = 0; apps = 0 }
         waiting += 1
         round += 1
@@ -102,6 +113,10 @@ final class Drops {
         if failed > 0 { show(sent + failed == 1 ? "Couldn't send \(file)" : "\(failed) of \(sent + failed) files couldn't be sent", .failed) }
         else if apps == sent { show(sent == 1 ? "App installed" : "\(sent) apps installed", .done) }
         else { show(sent == 1 ? "Saved to Downloads" : "\(sent) files sent", .done) }
+        hideSoon()
+    }
+
+    private func hideSoon() {
         round += 1
         let r = round
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in

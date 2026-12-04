@@ -47,7 +47,7 @@ enum AppIcons {
     }
 
     private static func read(_ package: String, _ serial: String) -> NSImage? {
-        guard let helper = Bundle.main.path(forResource: "icon", ofType: "jar") else { return nil }
+        guard let helper = Bundle.main.path(forResource: "phone", ofType: "jar") else { return nil }
         let remote = "/data/local/tmp/myphone-icon.jar"
         quiet(["-s", serial, "push", helper, remote])
         let p = makeProcess("adb", ["-s", serial, "exec-out",

@@ -117,6 +117,21 @@ static bool SDLCALL filter(void *data, SDL_Event *e) {
             if (k != SDLK_O && k != SDLK_Q && k != SDLK_F && k != SDLK_G && k != SDLK_W) return false;
         }
     }
+    // My Phone pastes images; scrcpy only knows text.
+    if ((e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP) && e->key.key == SDLK_V
+        && (e->key.mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL | SDL_KMOD_LALT)) && !(e->key.mod & SDL_KMOD_SHIFT)) {
+        static int token = NOTIFY_TOKEN_INVALID;
+        char name[64];
+        snprintf(name, sizeof name, "local.myphone.clip.%d", getpid());
+        if (token == NOTIFY_TOKEN_INVALID) notify_register_check(name, &token);
+        uint64_t image = 0;
+        notify_get_state(token, &image);
+        if (image == 1) {
+            snprintf(name, sizeof name, "local.myphone.paste.%d", getpid());
+            if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat) notify_post(name);
+            return false;
+        }
+    }
     // My Phone sends dropped files, so it can show how it's going.
     if (e->type == SDL_EVENT_DROP_FILE && e->drop.data) {
         NSString *path = [NSString stringWithUTF8String:e->drop.data];

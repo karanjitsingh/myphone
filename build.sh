@@ -12,7 +12,7 @@ rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$RES/icons" build/icon.iconset
 cp Info.plist "$APP/Contents/"
 
-cp phone/icon.jar "$RES/" # built from phone/AppIcon.java by phone/build.sh
+cp phone/phone.jar "$RES/" # built by phone/build.sh
 
 swiftc icon.swift -o build/icon
 build/icon build

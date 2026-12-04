@@ -28,6 +28,7 @@ final class Companion: NSObject {
     private var hover = false
     private var moveToken: Int32 = 0
     private var drops: Drops?
+    private var clipboard: Clipboard?
     private var drag: (phone: NSPoint, bar: NSPoint, panel: NSPoint)? // where things were when a drag began
     private var overAt = Date.distantPast
     private let prefs = UserDefaults.standard
@@ -137,7 +138,10 @@ final class Companion: NSObject {
         applyAwake()
         // Keep the phone's on-screen keyboard out of the way while the Mac's keyboard is in use.
         phoneKeyboard(paused)
-        if !viewOnly { drops = Drops(serial: serial, pid: pid) }
+        if !viewOnly {
+            drops = Drops(serial: serial, pid: pid)
+            clipboard = Clipboard(serial: serial, pid: pid, drops: drops)
+        }
         if paused { setNavKeys(2); show(.paused) } else { watchTouches() }
         let p = makeProcess("adb", ["-s", serial, "shell", Companion.script])
         let pipe = Pipe()
@@ -173,6 +177,7 @@ final class Companion: NSObject {
         setHover(false)
         notify_cancel(hoverToken)
         notify_cancel(moveToken)
+        clipboard?.stop()
         drops?.stop()
         notify_cancel(navToken)
         notify_cancel(menuToken)

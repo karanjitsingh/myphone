@@ -282,6 +282,7 @@ class Delegate: NSObject, NSApplicationDelegate {
         // adb helpers outlive a killed app and would keep polling the phone, so clear any left from last time.
         pkill(["-P", "1", "-f", "adb -s .* shell (while|logcat -b events|-tt getevent)"])
         signal(SIGTERM, SIG_IGN)
+        signal(SIGPIPE, SIG_IGN) // writing to a helper that just ended
         term.setEventHandler {
             pkill(["-P", "\(getpid())", "-x", "adb"])
             exit(0)
