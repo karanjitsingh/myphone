@@ -27,6 +27,7 @@ final class Companion: NSObject {
     private var hoverToken: Int32 = 0
     private var hover = false
     private var moveToken: Int32 = 0
+    private var keyboardToken: Int32 = 0
     private var drops: Drops?
     private var clipboard: Clipboard?
     private var drag: (phone: NSPoint, bar: NSPoint, panel: NSPoint)? // where things were when a drag began
@@ -133,6 +134,7 @@ final class Companion: NSObject {
         notify_register_check("local.myphone.nav", &navToken)
         notify_register_check("local.myphone.hover.\(pid)", &hoverToken)
         notify_register_check("local.myphone.move.\(pid)", &moveToken)
+        notify_register_check("local.myphone.keyboard.\(pid)", &keyboardToken)
         notify_register_dispatch("local.myphone.menu", &menuToken, .main) { [weak self] _ in self?.openMenu() }
         buildMenu()
         applyAwake()
@@ -177,6 +179,7 @@ final class Companion: NSObject {
         setHover(false)
         notify_cancel(hoverToken)
         notify_cancel(moveToken)
+        notify_cancel(keyboardToken)
         clipboard?.stop()
         drops?.stop()
         notify_cancel(navToken)
@@ -465,6 +468,8 @@ final class Companion: NSObject {
     // The phone's on-screen keyboard: hidden while typing from the Mac, there when using the phone itself.
     private func phoneKeyboard(_ on: Bool) {
         send("settings put secure show_ime_with_hard_keyboard \(on ? 1 : 0)")
+        notify_set_state(keyboardToken, on ? 1 : 0) // see keyboard.m
+        notify_post("local.myphone.keyboard.\(pid)")
     }
 
     // Reads the phone's real touchscreen and side button. Clicks from the Mac don't show up here.
