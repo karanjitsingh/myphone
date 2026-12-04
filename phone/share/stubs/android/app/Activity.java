@@ -1,0 +1,2 @@
+package android.app;
+public class Activity extends android.content.Context { protected void onCreate(android.os.Bundle b) {} public android.content.Intent getIntent() { return null; } public void finish() {} public final void runOnUiThread(Runnable r) {} public java.io.File getExternalFilesDir(String t) { return null; } public android.content.ContentResolver getContentResolver() { return null; } }

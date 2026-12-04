@@ -78,12 +78,13 @@ final class PhoneNotifications: NSObject, UNUserNotificationCenterDelegate {
     // Blocks until the connection drops.
     private func listen(_ serial: String) {
         let p = makeProcess("adb", ["-s", serial, "shell",
-            "logcat -b events -v brief -T \"$(date +'%m-%d %H:%M:%S.000')\" -s notification_enqueue:I notification_canceled:I"])
+            "logcat -b events -v brief -T \"$(date +'%m-%d %H:%M:%S.000')\" -s notification_enqueue:I notification_canceled:I wm_finish_activity:I"])
         let pipe = Pipe()
         p.standardOutput = pipe
         guard (try? p.run()) != nil else { return }
         stream = p
         logger.notice("listening for notifications")
+        Inbox.collect(serial) // anything shared while the Mac was away
         var buffer = Data()
         while true {
             let d = pipe.fileHandleForReading.availableData
@@ -100,6 +101,11 @@ final class PhoneNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func event(_ line: String, _ serial: String) {
+        if line.contains("wm_finish_activity") { // a screen closed; Send to Mac's closes once it's ready
+            if line.contains("local.myphone.share/") { Inbox.collect(serial) }
+            return
+        }
+        guard UserDefaults.standard.bool(forKey: "notify") else { return }
         guard let open = line.firstIndex(of: "[") else { return }
         let fields = line[line.index(after: open)...].split(separator: ",", omittingEmptySubsequences: false).map(String.init)
         if line.contains("notification_canceled") {
@@ -174,14 +180,17 @@ final class PhoneNotifications: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification,
                                 withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
         DispatchQueue.main.async {
-            let onPhone = mirror?.isRunning == true && NSWorkspace.shared.frontmostApplication?.processIdentifier == mirror?.processIdentifier
+            let shared = n.request.content.userInfo["package"] == nil // from Send to Mac
+            let onPhone = !shared && mirror?.isRunning == true && NSWorkspace.shared.frontmostApplication?.processIdentifier == mirror?.processIdentifier
             done(onPhone ? [.list] : [.banner, .list, .sound])
         }
     }
 
     func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse,
                                 withCompletionHandler done: @escaping () -> Void) {
-        let package = r.notification.request.content.userInfo["package"] as? String
+        let info = r.notification.request.content.userInfo
+        if Inbox.open(info) { done(); return }
+        let package = info["package"] as? String
         DispatchQueue.main.async {
             openPhone()
             if let p = package { self.openApp(p) }

@@ -298,7 +298,7 @@ class Delegate: NSObject, NSApplicationDelegate {
             }
         }
         if !CommandLine.arguments.contains("--background") { openPhone() }
-        if UserDefaults.standard.bool(forKey: "notify") { PhoneNotifications.shared.start() }
+        PhoneNotifications.shared.start() // also listens for Send to Mac
     }
     private var status: StatusItem?
     private let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)

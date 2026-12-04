@@ -114,7 +114,7 @@ final class Drops {
         guard waiting == 0 else { return }
         if failed > 0 { show(sent + failed == 1 ? "Couldn't send \(file)" : "\(failed) of \(sent + failed) files couldn't be sent", .failed) }
         else if apps == sent { show(sent == 1 ? "App installed" : "\(sent) apps installed", .done) }
-        else { show(sent == 1 ? "Saved to From Mac folder" : "\(sent) files sent", .done) }
+        else { show(sent == 1 ? "Saved to “From Mac”" : "\(sent) files sent", .done) }
         hideSoon()
     }
 

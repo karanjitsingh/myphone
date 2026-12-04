@@ -71,7 +71,6 @@ final class StatusItem: NSObject {
             let on = !UserDefaults.standard.bool(forKey: "notify")
             UserDefaults.standard.set(on, forKey: "notify")
             self?.model.notify = on
-            if on { PhoneNotifications.shared.start() } else { PhoneNotifications.shared.stop() }
         }
         model.onQuit = { NSApp.terminate(nil) }
     }

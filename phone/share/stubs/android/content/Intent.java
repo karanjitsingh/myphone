@@ -1,0 +1,2 @@
+package android.content;
+public class Intent { public static final String ACTION_SEND_MULTIPLE = "android.intent.action.SEND_MULTIPLE", EXTRA_STREAM = "android.intent.extra.STREAM", EXTRA_TEXT = "android.intent.extra.TEXT"; public String getAction() { return null; } public <T extends android.os.Parcelable> T getParcelableExtra(String n) { return null; } public <T extends android.os.Parcelable> java.util.ArrayList<T> getParcelableArrayListExtra(String n) { return null; } public CharSequence getCharSequenceExtra(String n) { return null; } }
