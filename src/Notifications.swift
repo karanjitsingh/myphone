@@ -164,10 +164,9 @@ final class PhoneNotifications: NSObject, UNUserNotificationCenterDelegate {
         c.sound = rings && !viewOnly ? .default : nil
         c.threadIdentifier = package
         c.userInfo = ["package": package]
-        if let icon = AppIcons.attachment(package, serial: serial) { c.attachments = [icon] }
-        let hasIcon = !c.attachments.isEmpty
+        let icon = AppIcons.add(to: c, package, serial: serial)
         center.add(UNNotificationRequest(identifier: key, content: c, trigger: nil)) { error in
-            logger.notice("notification from \(package, privacy: .public): \(error?.localizedDescription ?? "shown", privacy: .public), icon \(hasIcon)")
+            logger.notice("notification from \(package, privacy: .public): \(error?.localizedDescription ?? "shown", privacy: .public), icon \(icon, privacy: .public)")
         }
     }
 
