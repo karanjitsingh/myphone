@@ -3,13 +3,14 @@
 #import <objc/runtime.h>
 #include <notify.h>
 
-static const CGFloat lightsHeight = 26, lightsGap = 6, barSpace = 50; // keep in step with NavBar.swift
+static const CGFloat lightsWidth = 78, lightsHeight = 28, lightsGap = 6, barSpace = 50; // keep in step with NavBar.swift
 
 @interface PhoneLights : NSView
 @property(weak) NSWindow *phone;
 @end
 
 static NSPanel *lights;
+static PhoneLights *lightsView;
 static NSRect unzoomed;
 
 @implementation PhoneLights {
@@ -29,7 +30,7 @@ static NSRect unzoomed;
 - (void)mouseEntered:(NSEvent *)e { inside = YES; self.needsDisplay = YES; }
 - (void)mouseExited:(NSEvent *)e { inside = NO; self.needsDisplay = YES; }
 
-- (NSRect)light:(int)i { return NSMakeRect(11 + i * 20, (lightsHeight - 12) / 2, 12, 12); }
+- (NSRect)light:(int)i { return NSMakeRect(13 + i * 20, (lightsHeight - 12) / 2, 12, 12); }
 
 - (int)lightAt:(NSEvent *)e {
     NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
@@ -38,8 +39,9 @@ static NSRect unzoomed;
 }
 
 - (void)drawRect:(NSRect)r {
-    [[NSColor colorWithWhite:0.09 alpha:1] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:lightsHeight / 2 yRadius:lightsHeight / 2] fill];
+    NSRect edge = NSInsetRect(self.bounds, 0.5, 0.5);
+    [[NSColor colorWithWhite:1 alpha:0.14] setStroke];
+    [[NSBezierPath bezierPathWithRoundedRect:edge xRadius:edge.size.height / 2 yRadius:edge.size.height / 2] stroke];
     NSArray *colors = @[[NSColor colorWithSRGBRed:1 green:0.37 blue:0.34 alpha:1],
                         [NSColor colorWithSRGBRed:1 green:0.74 blue:0.18 alpha:1],
                         [NSColor colorWithSRGBRed:0.16 green:0.78 blue:0.25 alpha:1]];
@@ -104,7 +106,7 @@ static NSRect unzoomed;
 @end
 
 static void placeLights(void) {
-    NSWindow *w = ((PhoneLights *)lights.contentView).phone;
+    NSWindow *w = lightsView.phone;
     if (!w) return;
     NSRect f = w.frame;
     NSPoint o = NSMakePoint(NSMinX(f), NSMaxY(f) + lightsGap);
@@ -115,7 +117,7 @@ static void placeLights(void) {
 }
 
 static void showLights(BOOL on) {
-    NSWindow *w = ((PhoneLights *)lights.contentView).phone;
+    NSWindow *w = lightsView.phone;
     if (!w) return;
     if (on) {
         if (!w.isVisible || w.isMiniaturized) return;
@@ -152,7 +154,7 @@ void dressWindow(NSWindow *w) {
     for (NSView *v in w.contentView.superview.subviews)
         if ([v.className isEqualToString:@"NSTitlebarContainerView"]) v.hidden = YES;
     if (lights) return;
-    NSRect r = NSMakeRect(0, 0, 96, lightsHeight);
+    NSRect r = NSMakeRect(0, 0, lightsWidth, lightsHeight);
     lights = [[NSPanel alloc] initWithContentRect:r styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                                           backing:NSBackingStoreBuffered defer:NO];
     lights.opaque = NO;
@@ -162,9 +164,20 @@ void dressWindow(NSWindow *w) {
     lights.releasedWhenClosed = NO;
     lights.alphaValue = 0;
     lights.ignoresMouseEvents = YES;
-    PhoneLights *v = [[PhoneLights alloc] initWithFrame:r];
-    v.phone = w;
-    lights.contentView = v;
+    NSVisualEffectView *blur = [[NSVisualEffectView alloc] initWithFrame:r];
+    blur.material = NSVisualEffectMaterialHUDWindow;
+    blur.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    blur.state = NSVisualEffectStateActive;
+    blur.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    blur.maskImage = [NSImage imageWithSize:r.size flipped:NO drawingHandler:^BOOL(NSRect m) {
+        [NSColor.blackColor setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:m xRadius:lightsHeight / 2 yRadius:lightsHeight / 2] fill];
+        return YES;
+    }];
+    lightsView = [[PhoneLights alloc] initWithFrame:r];
+    lightsView.phone = w;
+    [blur addSubview:lightsView];
+    lights.contentView = blur;
     for (NSNotificationName n in @[NSWindowDidMoveNotification, NSWindowDidResizeNotification])
         [NSNotificationCenter.defaultCenter addObserverForName:n object:w queue:nil usingBlock:^(NSNotification *x) { placeLights(); }];
     // My Phone says when the mouse is over the phone or its controls.
