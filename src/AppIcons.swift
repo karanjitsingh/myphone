@@ -32,21 +32,15 @@ enum AppIcons {
     }
 
     private static func read(_ package: String, _ serial: String) -> Data? {
-        guard let data = ask("AppIcon", package, serial) else { return nil }
-        return NSImage(data: data) == nil ? nil : data
-    }
-
-    // Runs one of the small programs in phone.jar on the phone.
-    static func ask(_ program: String, _ package: String, _ serial: String) -> Data? {
         guard let helper = Bundle.main.path(forResource: "phone", ofType: "jar") else { return nil }
         let remote = "/data/local/tmp/myphone-icon.jar"
         quiet(["-s", serial, "push", helper, remote])
         let p = makeProcess("adb", ["-s", serial, "exec-out",
-            "CLASSPATH=\(remote) app_process / \(program) \(package) 2>/dev/null; rm -f \(remote)"])
+            "CLASSPATH=\(remote) app_process / AppIcon \(package) 2>/dev/null; rm -f \(remote)"])
         let pipe = Pipe()
         p.standardOutput = pipe
         guard (try? p.run()) != nil else { return nil }
-        limit(p, 15)
-        return pipe.fileHandleForReading.readDataToEndOfFile()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        return NSImage(data: data) == nil ? nil : data
     }
 }
