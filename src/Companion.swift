@@ -27,6 +27,7 @@ final class Companion: NSObject {
     private var hoverToken: Int32 = 0
     private var hover = false
     private var moveToken: Int32 = 0
+    private var drops: Drops?
     private var drag: (phone: NSPoint, bar: NSPoint, panel: NSPoint)? // where things were when a drag began
     private var overAt = Date.distantPast
     private let prefs = UserDefaults.standard
@@ -136,6 +137,7 @@ final class Companion: NSObject {
         applyAwake()
         // Keep the phone's on-screen keyboard out of the way while the Mac's keyboard is in use.
         phoneKeyboard(paused)
+        if !viewOnly { drops = Drops(serial: serial, pid: pid) }
         if paused { setNavKeys(2); show(.paused) } else { watchTouches() }
         let p = makeProcess("adb", ["-s", serial, "shell", Companion.script])
         let pipe = Pipe()
@@ -171,6 +173,7 @@ final class Companion: NSObject {
         setHover(false)
         notify_cancel(hoverToken)
         notify_cancel(moveToken)
+        drops?.stop()
         notify_cancel(navToken)
         notify_cancel(menuToken)
         if let a = awake, a.isRunning { a.terminate() }
@@ -403,6 +406,7 @@ final class Companion: NSObject {
             panel.order(.above, relativeTo: w.number)
         }
         checkHover(w.frame)
+        drops?.place(w.frame, above: blank == .none ? w.number : panel.windowNumber)
         if prefs.bool(forKey: "hideNavBar") || (!hover && bar.alphaValue == 0) { bar.orderOut(nil); return }
         // Below the window, or over its bottom edge if there's no room on screen.
         var b = NSRect(x: w.frame.minX, y: w.frame.minY - NavBar.gap - NavBar.height, width: w.frame.width, height: NavBar.height)

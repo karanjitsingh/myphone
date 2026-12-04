@@ -192,7 +192,7 @@ func start(_ resume: Resume? = nil) {
         let phone = resume?.phone ?? phoneID(serial)
         if !phone.isEmpty { UserDefaults.standard.set(phone, forKey: "phone") }
         var args = ["--serial", serial, "--window-title", "My Phone",
-                    "--max-size=1920", "--max-fps=60", "--video-bit-rate=6M"]
+                    "--shortcut-mod=lalt,lsuper,rsuper", "--max-size=1920", "--max-fps=60", "--video-bit-rate=6M"]
         args += viewOnly ? ["--no-control", "--no-audio", "--no-power-on"] : ["--keyboard=uhid"]
         DispatchQueue.main.sync {
             // Leave room under the window for the navigation bar.

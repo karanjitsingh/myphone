@@ -117,6 +117,14 @@ static bool SDLCALL filter(void *data, SDL_Event *e) {
             if (k != SDLK_O && k != SDLK_Q && k != SDLK_F && k != SDLK_G && k != SDLK_W) return false;
         }
     }
+    // My Phone sends dropped files, so it can show how it's going.
+    if (e->type == SDL_EVENT_DROP_FILE && e->drop.data) {
+        NSString *path = [NSString stringWithUTF8String:e->drop.data];
+        NSString *name = [NSString stringWithFormat:@"local.myphone.drop.%d", getpid()];
+        if (path) [NSDistributedNotificationCenter.defaultCenter postNotificationName:name object:nil
+                                                                             userInfo:@{@"path": path} deliverImmediately:YES];
+        return false;
+    }
     if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN || e->type == SDL_EVENT_MOUSE_BUTTON_UP) {
         shiftAlone = NO;
         if (e->button.button == SDL_BUTTON_RIGHT) {
