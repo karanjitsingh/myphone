@@ -1,0 +1,193 @@
+// Loaded into scrcpy: finger-drag scrolling, navigation keys, right-click menu, dark title bar.
+#import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+#include <SDL3/SDL_events.h>
+#include <dlfcn.h>
+#include <math.h>
+#include <notify.h>
+#include <time.h>
+
+typedef void (*Scroll)(id, SEL, NSEvent *);
+static Scroll original;
+static double speed = 1.0;
+static BOOL tracking, down;
+static NSPoint start, moved; // points, measured from the window's top left
+static NSSize size;
+
+static void touch(SDL_EventType type) {
+    static bool (*push)(SDL_Event *);
+    if (!push) push = (bool (*)(SDL_Event *))dlsym(RTLD_DEFAULT, "SDL_PushEvent");
+    if (!push) return;
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = type;
+    e.tfinger.touchID = 77;
+    e.tfinger.fingerID = 77;
+    e.tfinger.x = (start.x + moved.x) / size.width;
+    e.tfinger.y = (start.y + moved.y) / size.height;
+    e.tfinger.pressure = type == SDL_EVENT_FINGER_UP ? 0 : 1;
+    push(&e);
+}
+
+static void lift(void) {
+    if (down) touch(SDL_EVENT_FINGER_UP);
+    down = tracking = NO;
+}
+
+static void scroll(id self, SEL cmd, NSEvent *e) {
+    if (!e.hasPreciseScrollingDeltas) { original(self, cmd, e); return; } // ordinary mouse wheel
+    if (e.momentumPhase != NSEventPhaseNone) return; // the phone does its own gliding
+    if (e.phase & NSEventPhaseBegan) {
+        lift();
+        NSWindow *w = e.window ?: NSApp.windows.firstObject;
+        size = w.contentView.bounds.size;
+        if (size.width < 1 || size.height < 1) return;
+        NSPoint p = [w convertPointFromScreen:NSEvent.mouseLocation];
+        // Stay off the edges, where Android has its own gestures.
+        start.x = fmin(fmax(p.x, size.width * 0.1), size.width * 0.9);
+        start.y = fmin(fmax(size.height - p.y, size.height * 0.06), size.height * 0.94);
+        moved = NSZeroPoint;
+        tracking = YES;
+    }
+    if (!tracking) return;
+    double dx = e.scrollingDeltaX * speed, dy = e.scrollingDeltaY * speed;
+    if (dx != 0 || dy != 0) {
+        NSPoint next = NSMakePoint(moved.x + dx, moved.y + dy);
+        // Wait for real movement so a light touch never counts as a tap.
+        if (!down && hypot(next.x, next.y) >= 12) {
+            moved = NSZeroPoint;
+            touch(SDL_EVENT_FINGER_DOWN);
+            down = YES;
+        }
+        moved = next;
+        if (down) touch(SDL_EVENT_FINGER_MOTION);
+    }
+    if (e.phase & (NSEventPhaseEnded | NSEventPhaseCancelled)) lift();
+}
+
+// Backspace = Back, Space = Home, Shift on its own = Recent apps, unless the user is typing.
+static int navToken = NOTIFY_TOKEN_INVALID;
+static double lastClick, lastTyped, shiftAt;
+static BOOL shiftAlone, backDown, spaceDown;
+
+static double now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9; }
+
+static BOOL navKeys(void) {
+    uint64_t on = 0;
+    notify_get_state(navToken, &on); // set by My Phone while the phone's keyboard is closed
+    // That state lags slightly, so hold off right after a click or after typing.
+    return on == 1 && now() - lastClick > 1.2 && now() - lastTyped > 3;
+}
+
+static void pushKeyMod(SDL_Keycode key, bool isDown, SDL_Keymod mod) {
+    bool (*push)(SDL_Event *) = (bool (*)(SDL_Event *))dlsym(RTLD_DEFAULT, "SDL_PushEvent");
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = isDown ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    e.key.key = key;
+    e.key.mod = mod;
+    e.key.down = isDown;
+    if (push) push(&e);
+}
+
+// Left Alt is scrcpy's shortcut modifier.
+static void pushKey(SDL_Keycode key, bool isDown) { pushKeyMod(key, isDown, SDL_KMOD_LALT); }
+
+static bool SDLCALL filter(void *data, SDL_Event *e) {
+    if (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_TEXT_INPUT) {
+        uint64_t state = 0;
+        notify_get_state(navToken, &state);
+        // Paused, or an app is hidden: nothing reaches the phone. Only window shortcuts and our screen on/off key work.
+        if (state == 2) {
+            if (e->type == SDL_EVENT_TEXT_INPUT || !(e->key.mod & (SDL_KMOD_LGUI | SDL_KMOD_LALT))) return false;
+            SDL_Keycode k = e->key.key;
+            if (k != SDLK_O && k != SDLK_Q && k != SDLK_F && k != SDLK_G && k != SDLK_W) return false;
+        }
+    }
+    if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN || e->type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        shiftAlone = NO;
+        if (e->button.button == SDL_BUTTON_RIGHT) {
+            if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) notify_post("local.myphone.menu");
+            return false;
+        }
+        lastClick = now();
+    } else if (e->type == SDL_EVENT_KEY_DOWN) {
+        SDL_Keycode k = e->key.key;
+        SDL_Keymod mods = e->key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI | SDL_KMOD_SHIFT);
+        if (k == SDLK_LSHIFT || k == SDLK_RSHIFT) {
+            if (!e->key.repeat) {
+                shiftAlone = !(mods & ~SDL_KMOD_SHIFT) && navKeys();
+                shiftAt = now();
+            }
+            return true;
+        }
+        shiftAlone = NO;
+        if (k == SDLK_BACKSPACE && !mods && (e->key.repeat ? backDown : navKeys())) {
+            backDown = YES;
+            e->key.mod = SDL_KMOD_LALT;
+        } else if (k == SDLK_SPACE && !mods && (e->key.repeat ? spaceDown : navKeys())) {
+            spaceDown = YES;
+            e->key.key = SDLK_H;
+            e->key.mod = SDL_KMOD_LALT;
+        } else if (k > 0x20 && k < 0x7f && !(mods & ~SDL_KMOD_SHIFT)) {
+            lastTyped = now();
+        }
+    } else if (e->type == SDL_EVENT_KEY_UP) {
+        SDL_Keycode k = e->key.key;
+        if (k == SDLK_BACKSPACE && backDown) {
+            backDown = NO;
+            e->key.mod = SDL_KMOD_LALT;
+        } else if (k == SDLK_SPACE && spaceDown) {
+            spaceDown = NO;
+            e->key.key = SDLK_H;
+            e->key.mod = SDL_KMOD_LALT;
+        } else if ((k == SDLK_LSHIFT || k == SDLK_RSHIFT) && shiftAlone && now() - shiftAt < 0.5) {
+            shiftAlone = NO;
+            dispatch_async(dispatch_get_main_queue(), ^{ pushKey(SDLK_S, true); pushKey(SDLK_S, false); });
+        }
+    } else if (e->type == SDL_EVENT_TEXT_INPUT && spaceDown && e->text.text && !strcmp(e->text.text, " ")) {
+        return false;
+    }
+    return true;
+}
+
+static void style(NSWindow *w) {
+    if (!(w.styleMask & NSWindowStyleMaskTitled) || w.titlebarAppearsTransparent) return;
+    w.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    w.titlebarAppearsTransparent = YES;
+    w.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+    w.titleVisibility = NSWindowTitleHidden;
+    w.backgroundColor = [NSColor colorWithWhite:0.09 alpha:1];
+}
+
+__attribute__((constructor)) static void setup(void) {
+    unsetenv("DYLD_INSERT_LIBRARIES"); // don't pass this on to adb
+    if (!objc_getClass("SDL3Cocoa_WindowListener")) return;
+    notify_register_check("local.myphone.nav", &navToken);
+    // Turn the phone's own screen off / on while mirroring continues.
+    int t;
+    notify_register_dispatch("local.myphone.screenoff", &t, dispatch_get_main_queue(), ^(int x) {
+        pushKeyMod(SDLK_O, true, SDL_KMOD_LALT); pushKeyMod(SDLK_O, false, SDL_KMOD_LALT);
+    });
+    notify_register_dispatch("local.myphone.focus", &t, dispatch_get_main_queue(), ^(int x) {
+        [NSApp activateIgnoringOtherApps:YES];
+        for (NSWindow *w in NSApp.windows) if (w.isVisible && (w.styleMask & NSWindowStyleMaskTitled)) [w makeKeyAndOrderFront:nil];
+    });
+    notify_register_dispatch("local.myphone.screenon", &t, dispatch_get_main_queue(), ^(int x) {
+        pushKeyMod(SDLK_O, true, SDL_KMOD_LALT | SDL_KMOD_LSHIFT); pushKeyMod(SDLK_O, false, SDL_KMOD_LALT | SDL_KMOD_LSHIFT);
+    });
+    // Runs once scrcpy's event loop has started.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        void (*set)(SDL_EventFilter, void *) = (void (*)(SDL_EventFilter, void *))dlsym(RTLD_DEFAULT, "SDL_SetEventFilter");
+        if (set) set(filter, NULL);
+        for (NSWindow *w in NSApp.windows) style(w);
+    });
+    for (NSNotificationName n in @[NSWindowDidBecomeKeyNotification, NSWindowDidChangeOcclusionStateNotification])
+        [NSNotificationCenter.defaultCenter addObserverForName:n object:nil queue:nil usingBlock:^(NSNotification *x) { style(x.object); }];
+    const char *s = getenv("MYPHONE_SCROLL");
+    if (s && atof(s) > 0) speed = atof(s);
+    Method m = class_getInstanceMethod(objc_getClass("SDL3Cocoa_WindowListener"), @selector(scrollWheel:));
+    if (!m) return;
+    original = (Scroll)method_getImplementation(m);
+    method_setImplementation(m, (IMP)scroll);
+}
