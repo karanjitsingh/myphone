@@ -26,6 +26,8 @@ final class Companion: NSObject {
     private var menuToken: Int32 = 0
     private var hoverToken: Int32 = 0
     private var hover = false
+    private var moveToken: Int32 = 0
+    private var drag: (phone: NSPoint, bar: NSPoint, panel: NSPoint)? // where things were when a drag began
     private var overAt = Date.distantPast
     private let prefs = UserDefaults.standard
     private(set) var lastFrame = NSRect.zero
@@ -128,6 +130,7 @@ final class Companion: NSObject {
         paused = startPaused
         notify_register_check("local.myphone.nav", &navToken)
         notify_register_check("local.myphone.hover.\(pid)", &hoverToken)
+        notify_register_check("local.myphone.move.\(pid)", &moveToken)
         notify_register_dispatch("local.myphone.menu", &menuToken, .main) { [weak self] _ in self?.openMenu() }
         buildMenu()
         applyAwake()
@@ -167,6 +170,7 @@ final class Companion: NSObject {
         if !switching { phoneKeyboard(true) }
         setHover(false)
         notify_cancel(hoverToken)
+        notify_cancel(moveToken)
         notify_cancel(navToken)
         notify_cancel(menuToken)
         if let a = awake, a.isRunning { a.terminate() }
@@ -239,6 +243,7 @@ final class Companion: NSObject {
         }
         (panel.contentView as? ClickView)?.onRightClick = { [weak self] in self?.openMenu() }
         (bar.contentView as? NavBar)?.onRightClick = { [weak self] in self?.openMenu() }
+        (bar.contentView as? NavBar)?.onDrag = { [weak self] in self?.dragged($0) }
         updateMenu()
     }
 
@@ -371,7 +376,23 @@ final class Companion: NSObject {
         prefs.set(new.map(String.init).joined(separator: " "), forKey: "window")
     }
 
+    // Moves the phone window along with the navigation bar. window.m does the moving, since it's scrcpy's window.
+    private func dragged(_ by: NSPoint?) {
+        guard let d = by else { drag = nil; return }
+        if drag == nil {
+            guard let f = phoneWindow()?.frame else { return }
+            drag = (f.origin, bar.frame.origin, panel.frame.origin)
+        }
+        guard let s = drag else { return }
+        let x = Int32((s.phone.x + d.x).rounded()), y = Int32((s.phone.y + d.y).rounded())
+        notify_set_state(moveToken, UInt64(UInt32(bitPattern: x)) << 32 | UInt64(UInt32(bitPattern: y)))
+        notify_post("local.myphone.move.\(pid)")
+        bar.setFrameOrigin(NSPoint(x: s.bar.x + d.x, y: s.bar.y + d.y))
+        panel.setFrameOrigin(NSPoint(x: s.panel.x + d.x, y: s.panel.y + d.y))
+    }
+
     private func place() {
+        if drag != nil { return }
         guard let w = phoneWindow() else { setHover(false); panel.orderOut(nil); bar.orderOut(nil); return }
         if w.frame != lastFrame { lastFrame = w.frame; movedAt = Date() }
         else if Date().timeIntervalSince(movedAt) > 0.5 { saveWindow() }

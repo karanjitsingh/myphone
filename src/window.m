@@ -191,6 +191,13 @@ void dressWindow(NSWindow *w) {
     };
     notify_register_dispatch(name, &t, dispatch_get_main_queue(), update);
     update(t);
+    // Dragging My Phone's navigation bar moves the phone.
+    snprintf(name, sizeof name, "local.myphone.move.%d", getpid());
+    notify_register_dispatch(name, &t, dispatch_get_main_queue(), ^(int token) {
+        uint64_t to = 0;
+        notify_get_state(token, &to);
+        [lightsView.phone setFrameOrigin:NSMakePoint((int32_t)(to >> 32), (int32_t)to)];
+    });
 }
 
 __attribute__((constructor)) static void setupWindow(void) {
