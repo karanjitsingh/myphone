@@ -14,6 +14,5 @@ swiftc ../../icon.swift -o "$out/icon"
 mkdir "$out/icon.iconset"
 "$out/icon" "$out"
 python3 package.py "$out/classes.dex" "$out/icon.iconset/icon_256x256.png" "$out/share.apk"
-"$JAVA_HOME/bin/jarsigner" -keystore $key -storepass myphone -digestalg SHA-256 -sigalg SHA256withRSA "$out/share.apk" share >/dev/null
-cp "$out/share.apk" ../share.apk
+"$JAVA_HOME/bin/java" Sign.java $key myphone share "$out/share.apk" ../share.apk
 rm -r "$out"

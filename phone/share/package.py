@@ -25,7 +25,7 @@ ICON, TRANSLUCENT = Ref(0x7f010000), Ref(0x01030010)
 
 def el(tag, attrs=None, *kids): return tag, attrs or {}, kids
 manifest = el('manifest', {'package': 'local.myphone.share', 'versionCode': 1, 'versionName': '1.0'},
-    el('uses-sdk', {'minSdkVersion': 29, 'targetSdkVersion': 29}),  # 29: newer targets need a newer kind of signature
+    el('uses-sdk', {'minSdkVersion': 30, 'targetSdkVersion': 36}),
     el('application', {'label': 'My Phone', 'icon': ICON, 'allowBackup': False},
         el('activity', {'name': 'local.myphone.share.SendActivity', 'label': 'Send to Mac', 'theme': TRANSLUCENT,
                         'exported': True, 'excludeFromRecents': True},
