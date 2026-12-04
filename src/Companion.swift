@@ -132,7 +132,7 @@ final class Companion: NSObject {
         buildMenu()
         applyAwake()
         // Keep the phone's on-screen keyboard out of the way while the Mac's keyboard is in use.
-        send("settings put secure show_ime_with_hard_keyboard 0")
+        phoneKeyboard(paused)
         if paused { setNavKeys(2); show(.paused) } else { watchTouches() }
         let p = makeProcess("adb", ["-s", serial, "shell", Companion.script])
         let pipe = Pipe()
@@ -164,7 +164,7 @@ final class Companion: NSObject {
         if !switching && !paused && prefs.bool(forKey: "screenOff") { send("sleep 1.5\n" + Companion.lockScript) }
         setNavKeys(0)
         if let t = touches, t.isRunning { t.terminate() }
-        if !switching { send("settings put secure show_ime_with_hard_keyboard 1") }
+        if !switching { phoneKeyboard(true) }
         setHover(false)
         notify_cancel(hoverToken)
         notify_cancel(navToken)
@@ -431,6 +431,11 @@ final class Companion: NSObject {
         try? p.run()
     }
 
+    // The phone's on-screen keyboard: hidden while typing from the Mac, there when using the phone itself.
+    private func phoneKeyboard(_ on: Bool) {
+        send("settings put secure show_ime_with_hard_keyboard \(on ? 1 : 0)")
+    }
+
     // Reads the phone's real touchscreen and side button. Clicks from the Mac don't show up here.
     private func watchTouches() {
         guard !viewOnly else { return }
@@ -463,6 +468,7 @@ final class Companion: NSObject {
         if let t = touches, t.isRunning { t.terminate() }
         menu.close()
         setNavKeys(2)
+        phoneKeyboard(true)
         show(.paused)
         guard prefs.bool(forKey: "screenOff") else { return }
         if power {
@@ -480,6 +486,7 @@ final class Companion: NSObject {
         guard paused else { return }
         send(Companion.lockScript)
         paused = false
+        phoneKeyboard(false)
         setNavKeys(current == .hidden ? 2 : 0)
         show(current)
         watchTouches()
@@ -492,6 +499,7 @@ final class Companion: NSObject {
             return
         }
         paused = false
+        phoneKeyboard(false)
         setNavKeys(current == .hidden ? 2 : 0)
         NSRunningApplication(processIdentifier: pid)?.activate(options: [])
         if current == .asleep { wake() }
