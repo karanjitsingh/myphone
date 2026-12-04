@@ -1,11 +1,14 @@
 import AppKit
 import SwiftUI
+import notify
 
 enum Link { case cable, wifi, searching }
 
 final class BridgeModel: ObservableObject {
     @Published var link: Link
     @Published var done = false
+    @Published var problem: Problem?
+    var onRetry = {}
     init(_ link: Link) { self.link = link }
 }
 
@@ -30,7 +33,7 @@ struct BridgeView: View {
         GeometryReader { g in
             ZStack {
                 Color.black.opacity(0.3)
-                VStack(spacing: 22) {
+                if let p = model.problem { WarningView(problem: p, retry: model.onRetry) } else { VStack(spacing: 22) {
                     HStack(spacing: 14) {
                         Image(systemName: "iphone").font(.system(size: 38, weight: .light))
                         dots
@@ -45,7 +48,7 @@ struct BridgeView: View {
                     }
                     Text(title).font(.system(size: 17, weight: .semibold))
                 }
-                .foregroundColor(.white)
+                .foregroundColor(.white) }
             }
             .frame(width: g.size.width, height: g.size.height)
         }
@@ -68,6 +71,35 @@ struct BridgeView: View {
     }
 }
 
+struct WarningView: View {
+    let problem: Problem
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 40)).foregroundColor(.orange).padding(.bottom, 6)
+            Text(problem.title).font(.system(size: 18, weight: .semibold))
+            Text(problem.detail).font(.system(size: 13)).opacity(0.85).frame(maxWidth: 260)
+            Button(action: retry) {
+                Text("Try again").font(.system(size: 14, weight: .medium))
+                    .padding(.horizontal, 22).frame(height: 36)
+                    .background(Capsule().fill(Color.white.opacity(0.22)))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 12)
+        }
+        .multilineTextAlignment(.center)
+        .foregroundColor(.white)
+        .padding(20)
+    }
+}
+
+// The phone window isn't active when its overlay is clicked, so take the first click too.
+private final class FirstClickView<V: View>: NSHostingView<V> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 // Clips blur drawn behind a window, which a layer corner radius doesn't.
 func roundedMask(_ radius: CGFloat) -> NSImage {
     let mask = NSImage(size: NSSize(width: radius * 2 + 1, height: radius * 2 + 1), flipped: false) { rect in
@@ -85,6 +117,7 @@ final class Bridge {
     private let panel: NSPanel
     private let model: BridgeModel
     private let opened = Date()
+    private var follow: Timer?
 
     init(frame: NSRect, link: Link, inFront: Bool, above window: Int?) {
         model = BridgeModel(link)
@@ -101,7 +134,7 @@ final class Bridge {
         blur.state = .active
         blur.appearance = NSAppearance(named: .darkAqua)
         blur.maskImage = roundedMask(16)
-        let host = NSHostingView(rootView: BridgeView(model: model))
+        let host = FirstClickView(rootView: BridgeView(model: model))
         host.frame = blur.bounds
         host.autoresizingMask = [.width, .height]
         blur.addSubview(host)
@@ -111,7 +144,34 @@ final class Bridge {
         fade(to: 1, 0.2)
     }
 
+    // Stays over the frozen window, with its traffic lights showing so it can be moved and closed.
+    func warn(_ p: Problem, over pid: pid_t, retry: @escaping () -> Void) {
+        model.onRetry = retry
+        model.problem = p
+        panel.level = .normal
+        follow?.invalidate()
+        var lights: Int32 = 0
+        notify_register_check("local.myphone.hover.\(pid)", &lights)
+        notify_set_state(lights, 1)
+        notify_post("local.myphone.hover.\(pid)")
+        notify_cancel(lights)
+        follow = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            guard let w = windowOf(pid) else { self.panel.orderOut(nil); return }
+            if self.panel.frame != w.frame { self.panel.setFrame(w.frame, display: true) }
+            self.panel.order(.above, relativeTo: w.number)
+        }
+        follow?.fire()
+    }
+
+    // Trying again after a warning.
+    func search() {
+        model.link = .searching
+        model.problem = nil
+    }
+
     func keep(above window: Int) {
+        follow?.invalidate()
         if panel.level == .normal { panel.order(.above, relativeTo: window) }
     }
 
@@ -128,7 +188,10 @@ final class Bridge {
         }
     }
 
-    func close() { panel.orderOut(nil) }
+    func close() {
+        follow?.invalidate()
+        panel.orderOut(nil)
+    }
 
     private func fade(to alpha: CGFloat, _ seconds: Double) {
         NSAnimationContext.runAnimationGroup { c in

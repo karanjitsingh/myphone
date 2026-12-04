@@ -118,6 +118,7 @@ private final class KeyPanel: NSPanel {
 // A floating panel that opens at the pointer and closes on an outside click or Escape.
 final class MenuPanel {
     private let panel: NSPanel
+    private let host: NSView
     private var monitors: [Any] = []
     private var closedAt = Date.distantPast
     var justClosed: Bool { Date().timeIntervalSince(closedAt) < 0.3 }
@@ -125,6 +126,7 @@ final class MenuPanel {
     init<V: View>(_ view: V) {
         let host = NSHostingView(rootView: view)
         let size = host.fittingSize
+        self.host = host
         panel = KeyPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -145,9 +147,18 @@ final class MenuPanel {
         panel.contentView = blur
     }
 
+    // Fits the panel to its contents, keeping the top where it is.
+    func fit() {
+        let s = host.fittingSize, f = panel.frame
+        guard s != f.size else { return }
+        panel.setFrame(NSRect(x: f.minX, y: f.maxY - s.height, width: s.width, height: s.height), display: true)
+        panel.invalidateShadow()
+    }
+
     // Opens at the pointer unless given a position.
     func open(topLeft: NSPoint? = nil) {
         close()
+        fit()
         let m = NSEvent.mouseLocation, s = panel.frame.size
         var o = topLeft.map { NSPoint(x: $0.x, y: $0.y - s.height) } ?? NSPoint(x: m.x + 2, y: m.y - s.height - 2)
         if let v = NSScreen.screens.first(where: { $0.frame.contains(m) })?.visibleFrame {

@@ -10,6 +10,7 @@ var watcher: ConnectionWatcher?
 var bridge: Bridge?
 var busy = false // opening, open or switching
 var switching = false // moving to another connection
+var cancelled = false // the old window was closed while reconnecting
 var replaced = Set<pid_t>() // scrcpy processes a newer one has taken over from
 
 // What to carry over when the connection changes.
@@ -99,20 +100,9 @@ func findPhone(_ phone: String?, avoid: String? = nil) -> (serial: String?, unau
     return (nil, unauthorized)
 }
 
-func ask(_ title: String, _ text: String) {
-    DispatchQueue.main.async {
-        bridge?.close()
-        bridge = nil
-        switching = false
-        if let p = mirror, replaced.contains(p.processIdentifier) { close(p) }
-        NSApp.activate(ignoringOtherApps: true)
-        let a = NSAlert()
-        a.messageText = title
-        a.informativeText = text
-        a.addButton(withTitle: "Try Again")
-        a.addButton(withTitle: "Cancel")
-        if a.runModal() == .alertFirstButtonReturn { start() } else { busy = false }
-    }
+// Shows the problem on the menu bar icon, and over the phone window if one is still open.
+func warn(_ title: String, _ detail: String, connection: Bool = true, _ resume: Resume? = nil) {
+    DispatchQueue.main.async { Trouble.shared.show(Problem(title: title, detail: detail, connection: connection), resume) }
 }
 
 var wasFront = false
@@ -127,6 +117,7 @@ func close(_ p: Process) {
 func switchConnection(_ link: Link, from serial: String, phone: String) {
     guard !switching, let p = mirror, p.isRunning, let c = companion else { return }
     switching = true
+    cancelled = false
     showBridge(link)
     replaced.insert(p.processIdentifier)
     watcher?.stop()
@@ -168,25 +159,33 @@ func finishSwitch(_ r: Resume, link: Link, waited: Double = 0) {
 
 // Opens the phone window, or brings it forward.
 func openPhone() {
+    if Trouble.shared.frozen != nil { Trouble.shared.retry(); return }
     if let p = mirror, p.isRunning { notify_post("local.myphone.focus"); return }
-    guard !busy else { return }
-    busy = true
-    start()
+    Trouble.shared.retry()
 }
 
 func start(_ resume: Resume? = nil) {
     DispatchQueue.global().async {
         guard FileManager.default.isExecutableFile(atPath: bin + "scrcpy"),
               FileManager.default.isExecutableFile(atPath: bin + "adb") else {
-            ask("scrcpy is missing", "Install scrcpy and android-platform-tools with Homebrew, then try again.")
+            warn("scrcpy is missing", "Install scrcpy and android-platform-tools with Homebrew, then try again.", connection: false, resume)
             return
         }
         let found = findPhone(resume?.phone, avoid: resume?.avoid)
+        let stop: Bool = DispatchQueue.main.sync {
+            guard resume != nil, cancelled else { return false }
+            cancelled = false
+            switching = false
+            busy = false
+            Trouble.shared.clear()
+            return true
+        }
+        if stop { return }
         guard let serial = found.serial else {
             if found.unauthorized {
-                ask("Approve this Mac on your phone", "Unlock your phone and tap Allow on the USB debugging prompt. If there's no prompt, unplug the cable and plug it back in.")
+                warn("Approve this Mac on your phone", "Unlock your phone and tap Allow on the USB debugging prompt. If there's no prompt, unplug the cable and plug it back in.", resume)
             } else {
-                ask("Can't find your phone", "Turn on Wireless debugging on your phone and make sure it's on the same Wi-Fi as this Mac, or plug it in.")
+                warn("Can't find your phone", "Turn on Wireless debugging on your phone and make sure it's on the same Wi-Fi as this Mac, or plug it in.", resume)
             }
             return
         }
@@ -225,14 +224,16 @@ func start(_ resume: Resume? = nil) {
         if resume?.old != nil { quiet(["-s", serial, "shell", "pkill -f '[c]om.genymobile.scrcpy.Server'; sleep 0.3"]) }
         let launched = Date()
         do { try p.run() } catch {
-            ask("Couldn't start scrcpy", error.localizedDescription)
+            warn("Couldn't start scrcpy", error.localizedDescription, connection: false, resume)
             return
         }
         DispatchQueue.main.sync {
             mirror = p
+            cancelled = false
             companion = Companion(serial: serial, pid: p.processIdentifier)
             companion?.begin(paused: resume?.paused ?? false)
             watcher = ConnectionWatcher(serial: serial, phone: phone, pid: p.processIdentifier) { switchConnection($0, from: serial, phone: phone) }
+            Trouble.shared.clear(whenOpen: p)
             if let r = resume { finishSwitch(r, link: isWifi(serial) ? .wifi : .cable) }
         }
         p.waitUntilExit()
@@ -241,7 +242,17 @@ func start(_ resume: Resume? = nil) {
         var next: Resume?
         var taken = false
         DispatchQueue.main.sync {
-            if replaced.remove(p.processIdentifier) != nil { taken = true; return }
+            if replaced.remove(p.processIdentifier) != nil {
+                taken = true
+                Trouble.shared.closed(p)
+                // Closed by the user while still looking for the phone.
+                if switching, companion == nil, p.terminationReason == .exit, p.terminationStatus == 0 {
+                    cancelled = true
+                    bridge?.close()
+                    bridge = nil
+                }
+                return
+            }
             watcher?.stop()
             watcher = nil
             // 2 means the phone disconnected; 1 can too, if it had been working.
@@ -259,7 +270,7 @@ func start(_ resume: Resume? = nil) {
             if n.tries > 1 { Thread.sleep(forTimeInterval: 1) }
             start(n)
         } else if status == 1 {
-            ask("Couldn't open your phone", "Unlock your phone, check it's still connected, and try again.")
+            warn("Couldn't open your phone", "Unlock your phone, check it's still connected, and try again.", connection: false, resume)
         } else {
             DispatchQueue.main.async { busy = false } // stay in the menu bar
         }
@@ -299,6 +310,7 @@ class Delegate: NSObject, NSApplicationDelegate {
         watcher?.stop()
         companion?.end()
         if let p = mirror, p.isRunning { p.terminate() }
+        if let p = Trouble.shared.frozen?.old, p.isRunning { p.terminate() }
     }
 }
 
