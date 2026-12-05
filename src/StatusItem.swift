@@ -7,7 +7,7 @@ final class StatusModel: ObservableObject {
     @Published var calls = false
     @Published var microphone = ""
     @Published var speaker = ""
-    var onRetry = {}, onOpen = {}, onNotify = {}, onCalls = {}, onSound: (Bool) -> Void = { _ in }, onQuit = {}
+    var onRetry = {}, onOpen = {}, onSetup = {}, onNotify = {}, onCalls = {}, onSound: (Bool) -> Void = { _ in }, onQuit = {}
 }
 
 struct StatusView: View {
@@ -38,6 +38,7 @@ struct StatusView: View {
                 Row(icon: "speaker.wave.2.fill", title: "Speaker", on: nil, color: .orange, value: model.speaker) { model.onSound(false) }
             }
             .disabled(!model.calls).opacity(model.calls ? 1 : 0.4)
+            if !model.open { Row(icon: "qrcode", title: "Set up a phone", on: nil, color: .gray, action: model.onSetup) }
             Row(icon: "power", title: "Quit", on: nil, color: .gray, action: model.onQuit)
         }
         .padding(12)
@@ -82,6 +83,7 @@ final class StatusItem: NSObject {
         }
         model.onRetry = { [weak self] in self?.panel.close(); Trouble.shared.retry() }
         model.onOpen = { [weak self] in self?.panel.close(); openPhone() }
+        model.onSetup = { [weak self] in self?.panel.close(); Setup.shared.show() }
         model.onNotify = { [weak self] in
             let on = !UserDefaults.standard.bool(forKey: "notify")
             UserDefaults.standard.set(on, forKey: "notify")

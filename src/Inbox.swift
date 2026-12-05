@@ -42,6 +42,10 @@ enum Inbox {
             for f in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                 let to = free(f.lastPathComponent)
                 guard (try? fm.moveItem(at: f, to: to)) != nil else { return false }
+                // So macOS checks it before opening, like a download.
+                var v = URLResourceValues(), marked = to
+                v.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload as String, kLSQuarantineAgentNameKey as String: "My Phone"]
+                try? marked.setResourceValues(v)
                 saved.append(to)
             }
             c.body = saved.count == 1 ? saved[0].lastPathComponent : "\(saved.count) files"

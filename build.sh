@@ -1,18 +1,24 @@
 #!/bin/bash
 # ./build.sh          build build/My Phone.app
 # ./build.sh install  build, copy to /Applications and open it (extra options go to the app)
-# Needs: brew install scrcpy && brew install --cask android-platform-tools
+# ./build.sh share    build, and make build/My Phone.zip to send to someone
+# Needs a Mac with Apple silicon and Homebrew. Installs scrcpy and adb if they're missing.
 set -euo pipefail
 cd "$(dirname "$0")"
 APP="build/My Phone.app"
 RES="$APP/Contents/Resources"
 DEST="/Applications/My Phone.app"
 
+command -v brew >/dev/null || { echo "Install Homebrew first: https://brew.sh"; exit 1; }
+xcode-select -p >/dev/null 2>&1 || { echo "Install Apple's command line tools first: xcode-select --install"; exit 1; }
+[ -e "$(brew --prefix)/bin/scrcpy" ] || brew install scrcpy
+[ -e "$(brew --prefix)/bin/adb" ] || brew install --cask android-platform-tools
+
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$RES/icons" build/icon.iconset
 cp Info.plist "$APP/Contents/"
 
-cp phone/phone.jar "$RES/" # built by phone/build.sh
+cp phone/phone.jar phone/share.apk "$RES/" # built by phone/build.sh and phone/share/build.sh
 
 swiftc icon.swift -o build/icon
 build/icon build
@@ -20,10 +26,18 @@ iconutil -c icns build/icon.iconset -o "$RES/icon.icns"
 cp build/icon.iconset/icon_256x256.png "$RES/icons/scrcpy.png"
 cp "$(brew --prefix scrcpy)/share/icons/hicolor/256x256/apps/disconnected.png" "$RES/icons/"
 
-clang -O2 -dynamiclib -fobjc-arc -I"$(brew --prefix sdl3)/include" -framework AppKit src/*.m -o "$RES/scroll.dylib"
-swiftc -O src/*.swift -o "$APP/Contents/MacOS/MyPhone"
+clang -O2 -mmacosx-version-min=14.0 -dynamiclib -fobjc-arc -I"$(brew --prefix sdl3)/include" -framework AppKit src/*.m -o "$RES/scroll.dylib"
+swiftc -O -target arm64-apple-macos14.0 src/*.swift -o "$APP/Contents/MacOS/MyPhone"
 ./sign.sh "$RES/scroll.dylib"
 ./sign.sh "$APP"
+
+if [ "${1:-}" = share ]; then
+  mkdir "build/My Phone"
+  ditto "$APP" "build/My Phone/My Phone.app"
+  cp README.md "build/My Phone/Read me first.txt"
+  ditto -c -k --norsrc --keepParent "build/My Phone" "build/My Phone.zip"
+  rm -r "build/My Phone"
+fi
 
 if [ "${1:-}" = install ]; then
   pkill -x MyPhone || true

@@ -159,6 +159,7 @@ func finishSwitch(_ r: Resume, link: Link, waited: Double = 0) {
 
 // Opens the phone window, or brings it forward.
 func openPhone() {
+    if Setup.needed { Setup.shared.show(); return }
     if Trouble.shared.frozen != nil { Trouble.shared.retry(); return }
     if let p = mirror, p.isRunning { notify_post("local.myphone.focus"); return }
     Trouble.shared.retry()
@@ -299,7 +300,7 @@ class Delegate: NSObject, NSApplicationDelegate {
         }
         if !CommandLine.arguments.contains("--background") { openPhone() }
         if UserDefaults.standard.bool(forKey: "calls") { Calls.askForMicrophone() } // macOS can forget after an update
-        PhoneNotifications.shared.start() // also listens for Send to Mac
+        if !Setup.needed { PhoneNotifications.shared.start() } // also listens for Send to Mac
     }
     private var status: StatusItem?
     private let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
