@@ -49,8 +49,59 @@ public class Agent {
         });
         accept.start();
         Object context = Phone.context();
+        Agent.context = context;
         try { announce(context, server.getLocalPort()); } catch (Exception e) { log("can't announce: " + cause(e)); }
+        new Thread(Agent::control).start();
         Phone.c("android.os.Looper").getMethod("loop").invoke(null);
+    }
+
+    static Object context;
+    static final java.util.Set<Session> sessions = ConcurrentHashMap.newKeySet();
+
+    // The My Phone app on this phone asks for status, or to reset. Apps may not connect to the debugging shell's Unix
+    // sockets, so this listens on the phone's own address only. The secret is left in the app's private folder, which
+    // other apps can't read, and the app must send it first.
+    static void control() {
+        try {
+            ServerSocket server = new ServerSocket(0, 10, java.net.InetAddress.getByName("127.0.0.1"));
+            byte[] r = new byte[16];
+            new java.security.SecureRandom().nextBytes(r);
+            StringBuilder secret = new StringBuilder();
+            for (byte x : r) secret.append(String.format("%02x", x));
+            File note = new File("/sdcard/Android/data/local.myphone.share/files/agent.control");
+            try (FileOutputStream o = new FileOutputStream(note)) { o.write((server.getLocalPort() + "\n" + secret + "\n").getBytes()); }
+            while (true) {
+                try (Socket c = server.accept()) {
+                    c.setSoTimeout(5000);
+                    String line = new BufferedReader(new InputStreamReader(c.getInputStream())).readLine();
+                    if (line == null || !line.startsWith(secret + " ")) continue;
+                    String cmd = line.substring(secret.length() + 1);
+                    if ("reset".equals(cmd)) reset();
+                    boolean mirroring = !run("pgrep -f com.genymobile.scrcpy.Server").isEmpty();
+                    c.getOutputStream().write(("connected=" + sessions.size() + " mirroring=" + (mirroring ? 1 : 0) + "\n").getBytes());
+                } catch (Exception e) { log("control: " + cause(e)); }
+            }
+        } catch (Exception e) { log("no control channel: " + cause(e)); }
+    }
+
+    // Gives the phone its sound back: stops mirroring and call sound, puts the audio mode back, and drops the Mac's
+    // connections (it reconnects by itself).
+    static void reset() {
+        log("reset from the app");
+        for (Session x : sessions) x.close();
+        try { run("pkill -f com.genymobile.scrcpy.Server; pkill -f 'app_process / Call'"); } catch (Exception e) { }
+        try {
+            Object audio = Phone.c("android.content.Context").getMethod("getSystemService", String.class).invoke(context, "audio");
+            Phone.set(audio.getClass(), audio, "mApplicationContext", context);
+            audio.getClass().getMethod("setMode", int.class).invoke(audio, 0); // normal
+        } catch (Exception e) { log("audio mode: " + cause(e)); }
+    }
+
+    static String run(String cmd) throws Exception {
+        Process p = new ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true).start();
+        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+        p.waitFor();
+        return out;
     }
 
     static String cause(Throwable t) {
@@ -107,6 +158,9 @@ public class Agent {
             set.invoke(null, fd, 6, 4, 60); // TCP_KEEPIDLE
             set.invoke(null, fd, 6, 5, 60); // TCP_KEEPINTVL
             set.invoke(null, fd, 6, 6, 4); // TCP_KEEPCNT
+            // While sending (mirroring), give up if nothing is acknowledged for a minute, for instance when the Mac went to
+            // sleep. Otherwise the phone could keep capturing its sound for a Mac that's gone, and stay silent.
+            set.invoke(null, fd, 6, 18, 60000); // TCP_USER_TIMEOUT
         } catch (Exception e) { log("keepalive: " + cause(e)); }
     }
 
@@ -137,7 +191,10 @@ public class Agent {
         // and is told as they're used. Without it, every packet waits a full Wi-Fi round trip, which limits the video.
         boolean delayed;
 
+        final Socket socket;
+
         Session(Socket s) throws IOException {
+            socket = s;
             in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 65536));
             out = new BufferedOutputStream(s.getOutputStream(), 65536);
         }
@@ -159,8 +216,11 @@ public class Agent {
             send(OKAY, id, remote, b, 0, 4);
         }
 
+        void close() { try { socket.close(); } catch (Exception e) { } }
+
         void run() throws Exception {
             byte[] h = new byte[24];
+            sessions.add(this);
             try {
                 while (true) {
                     in.readFully(h);
@@ -203,6 +263,7 @@ public class Agent {
                     }
                 }
             } finally {
+                sessions.remove(this);
                 for (Stream st : streams.values()) st.close();
             }
         }

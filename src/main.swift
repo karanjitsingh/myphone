@@ -9,6 +9,7 @@ var companion: Companion?
 var watcher: ConnectionWatcher?
 var bridge: Bridge?
 var busy = false // opening, open or switching
+var reopenAfterSleep = false
 var switching = false // moving to another connection
 var cancelled = false // the old window was closed while reconnecting
 var replaced = Set<pid_t>() // scrcpy processes a newer one has taken over from
@@ -346,6 +347,18 @@ class Delegate: NSObject, NSApplicationDelegate {
         }
         term.resume()
         status = StatusItem()
+        // While the window is open, the phone sends its sound to the Mac instead of playing it. If the Mac sleeps with the
+        // window open, the phone can stay silent, so close it first (like clicking close) and open it again on waking.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
+            guard let p = mirror, p.isRunning, companion != nil else { return }
+            reopenAfterSleep = true
+            notify_post("local.myphone.quit.\(p.processIdentifier)")
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+            guard reopenAfterSleep else { return }
+            reopenAfterSleep = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if mirror?.isRunning != true { openPhone() } }
+        }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: nil) { _ in
             DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
                 guard let phone = UserDefaults.standard.string(forKey: "phone") else { return }

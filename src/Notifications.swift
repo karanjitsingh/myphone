@@ -88,7 +88,10 @@ final class PhoneNotifications: NSObject, UNUserNotificationCenterDelegate {
         logger.notice("listening for notifications")
         Inbox.collect(serial) // anything shared while the Mac was away
         if !PhoneLink.isLink(serial) { DispatchQueue.global().async { PhoneLink.start(serial) } } // so the phone can be reached without it
-        else { work.async { PhoneLink.stopWirelessDebugging() } } // the Send to Mac app may have turned it on after a restart
+        else {
+            work.async { PhoneLink.stopWirelessDebugging() } // the Send to Mac app may have turned it on after a restart
+            DispatchQueue.global().async { PhoneLink.start(serial) } // updates the program over the link if needed
+        }
         self.serial = serial
         findCall()
         var buffer = Data()

@@ -8,7 +8,7 @@ import Security
 // each side checking the other's certificate. adb then sees an ordinary phone, so nothing else changes.
 enum PhoneLink {
     static let serial = "127.0.0.1:47101"
-    static let version = "3" // change when Agent.java changes, so phones get the new one
+    static let version = "5" // change when Agent.java changes, so phones get the new one
     static let remote = "/data/local/tmp/myphone" // only the shell user can read it
     private static let port: UInt16 = 47101
     private static let queue = DispatchQueue(label: "link")
@@ -26,15 +26,22 @@ enum PhoneLink {
 
     // Starts the program on a phone reached some other way (usually the cable), unless it's already running.
     static func start(_ serial: String) {
-        guard !isLink(serial), keys(), let jar = Bundle.main.path(forResource: "phone", ofType: "jar") else { return }
+        guard keys(), let jar = Bundle.main.path(forResource: "phone", ofType: "jar") else { return }
         let id = phoneID(serial)
         guard !id.isEmpty else { return }
-        let running = lines(["-s", serial, "shell", "ps -Ao ARGS | grep -c '[a]pp_process / Agent \(remote) \(name) \(version)$'"]).first?.first == "1"
+        let running = lines(["-s", serial, "shell", "ps -Ao ARGS | grep -c '^app_process / Agent \(remote) \(name) \(version)$'"]).first?.first == "1"
         if !running {
-            quiet(["-s", serial, "shell", "pkill -f '[a]pp_process / Agent'; mkdir -p \(remote); chmod 700 \(remote)"])
-            quiet(["-s", serial, "push", jar, folder.appendingPathComponent("phone.p12").path, folder.appendingPathComponent("mac.pem").path, remote + "/"], timeout: 30)
-            quiet(["-s", serial, "shell", "chmod 600 \(remote)/*; cd \(remote) && CLASSPATH=\(remote)/phone.jar setsid nohup app_process / Agent \(remote) \(name) \(version) > agent.log 2>&1 < /dev/null &"])
+            // Its own file per version: replacing the file a running copy uses could crash it before the new one starts.
+            let file = "\(remote)/agent-\(version).jar"
+            quiet(["-s", serial, "shell", "mkdir -p \(remote); chmod 700 \(remote)"])
+            quiet(["-s", serial, "push", jar, file], timeout: 30)
+            quiet(["-s", serial, "push", folder.appendingPathComponent("phone.p12").path, folder.appendingPathComponent("mac.pem").path, remote + "/"], timeout: 30)
+            // In its own session, so it survives the old copy (and, over the link, this very connection) going away.
+            let launch = "chmod 600 \(remote)/*; pkill -f '^app_process / Agent'; cd \(remote) && ls agent-*.jar | grep -v 'agent-\(version).jar' | xargs rm -f; "
+                + "CLASSPATH=\(file) exec app_process / Agent \(remote) \(name) \(version) > agent.log 2>&1"
+            quiet(["-s", serial, "shell", "setsid nohup sh -c \"sleep 1; \(launch)\" > /dev/null 2>&1 < /dev/null &"])
             logger.notice("link: started on the phone")
+            if isLink(serial) { return } // the link drops now; it reconnects to the new copy
         }
         UserDefaults.standard.set(id, forKey: "linkPhone")
         prepareApp(serial)
@@ -44,7 +51,7 @@ enum PhoneLink {
 
     // The Send to Mac app starts wireless debugging after the phone restarts, so the program can be started again.
     // Keeps it up to date and lets it change that one setting.
-    static let appVersion = 4
+    static let appVersion = 6
 
     static func prepareApp(_ serial: String) {
         guard let apk = Bundle.main.path(forResource: "share", ofType: "apk") else { return }
