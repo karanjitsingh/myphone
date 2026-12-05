@@ -41,15 +41,41 @@ func makeProcess(_ tool: String, _ args: [String]) -> Process {
     return p
 }
 
-// The Dock shows a program's file name, so the phone window runs from a copy of scrcpy called My Phone.
+// The phone window runs from a copy of scrcpy inside a small "My Phone" app, so the Dock, Mission Control and
+// the app switcher show My Phone's name and icon rather than scrcpy's, or a blank file.
 func namedCopy() -> URL? {
     let fm = FileManager.default, from = URL(fileURLWithPath: bin + "scrcpy").resolvingSymlinksInPath()
     let folder = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("local.myphone")
-    let to = folder.appendingPathComponent("My Phone")
-    if fm.contentsEqual(atPath: from.path, andPath: to.path) { return to }
-    try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
-    try? fm.removeItem(at: to)
-    return (try? fm.copyItem(at: from, to: to)) == nil ? nil : to
+    let app = folder.appendingPathComponent("My Phone.app"), exe = app.appendingPathComponent("Contents/MacOS/My Phone")
+    // Signing changes the copy, so remember which scrcpy it was made from instead of comparing files.
+    let size = (try? fm.attributesOfItem(atPath: from.path)[.size] as? Int) ?? 0
+    let source = "\(from.path) \(size) \(Bundle.main.bundleURL.path)"
+    let stamp = folder.appendingPathComponent("My Phone.source") // outside the app, which is sealed
+    if (try? String(contentsOf: stamp, encoding: .utf8)) == source, fm.isExecutableFile(atPath: exe.path) { return exe }
+    try? fm.removeItem(at: folder.appendingPathComponent("My Phone")) // the old copy, from before it was an app
+    try? fm.removeItem(at: app)
+    do {
+        try fm.createDirectory(at: exe.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createDirectory(at: app.appendingPathComponent("Contents/Resources"), withIntermediateDirectories: true)
+        try fm.copyItem(at: from, to: exe)
+        if let icon = Bundle.main.url(forResource: "icon", withExtension: "icns") {
+            try fm.copyItem(at: icon, to: app.appendingPathComponent("Contents/Resources/icon.icns"))
+        }
+        let info: [String: Any] = ["CFBundleExecutable": "My Phone", "CFBundleIdentifier": "local.myphone.window", "CFBundleName": "My Phone",
+                                   "CFBundleIconFile": "icon", "CFBundlePackageType": "APPL", "NSHighResolutionCapable": true]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: app.appendingPathComponent("Contents/Info.plist"))
+        let sign = Process()
+        sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        sign.arguments = ["--force", "--sign", "-", app.path] // seals the bundle so macOS accepts it as an app
+        sign.standardError = FileHandle.nullDevice
+        try sign.run()
+        sign.waitUntilExit()
+        try source.write(to: stamp, atomically: true, encoding: .utf8)
+        return exe
+    } catch {
+        logger.notice("couldn't make the phone window's app: \(error.localizedDescription, privacy: .public)")
+        return nil
+    }
 }
 
 // An adb server started some other way (another app, or before this setting existed) doesn't use burst mode,

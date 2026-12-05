@@ -1,9 +1,11 @@
-// Loaded into scrcpy: no title bar, rounded corners, and traffic lights that float above the phone.
+// Loaded into scrcpy: no title bar, rounded corners, traffic lights that float above the phone, and the navigation bar below it.
+// Both are child windows of the phone window, so macOS moves them with it.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #include <notify.h>
 
 static const CGFloat lightsWidth = 78, lightsHeight = 28, lightsGap = 6, barSpace = 50; // keep in step with NavBar.swift
+static const CGFloat barHeight = 44, barGap = 6, barCorner = 16;
 
 @interface PhoneLights : NSView
 @property(weak) NSWindow *phone;
@@ -105,6 +107,230 @@ static NSRect unzoomed;
 }
 @end
 
+// Back, Home and Recent apps. Presses go to My Phone, which sends them to the phone. Dragging moves the phone.
+@interface PhoneBar : NSView
+@property(weak) NSWindow *phone;
+@end
+
+static NSPanel *bar;
+static PhoneBar *barView;
+static int keyToken = NOTIFY_TOKEN_INVALID, hiddenToken = NOTIFY_TOKEN_INVALID;
+static BOOL hoverOn;
+
+@implementation PhoneBar {
+    int pressed, over;
+    BOOL dragging;
+    NSPoint from, origin;
+}
+
+- (instancetype)initWithFrame:(NSRect)r {
+    self = [super initWithFrame:r];
+    pressed = over = -1;
+    return self;
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    for (NSTrackingArea *a in self.trackingAreas.copy) [self removeTrackingArea:a];
+    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:self.bounds
+        options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways owner:self userInfo:nil]];
+}
+
+- (int)itemAt:(NSEvent *)e {
+    NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
+    if (!NSPointInRect(p, self.bounds)) return -1;
+    return MIN(2, (int)(p.x / (self.bounds.size.width / 3)));
+}
+
+- (void)mouseMoved:(NSEvent *)e { int i = [self itemAt:e]; if (i != over) { over = i; self.needsDisplay = YES; } }
+- (void)mouseExited:(NSEvent *)e { over = -1; self.needsDisplay = YES; }
+
+- (void)drawRect:(NSRect)r {
+    NSRect edge = NSInsetRect(self.bounds, 0.5, 0.5);
+    [[NSColor colorWithWhite:1 alpha:0.14] setStroke];
+    [[NSBezierPath bezierPathWithRoundedRect:edge xRadius:barCorner yRadius:barCorner] stroke];
+    NSArray *names = @[@"chevron.left", @"circle", @"square.on.square"];
+    CGFloat w = self.bounds.size.width / 3;
+    for (int i = 0; i < 3; i++) {
+        NSRect cell = NSMakeRect(i * w, 0, w, self.bounds.size.height);
+        if (i == pressed || (i == over && pressed < 0)) {
+            [[NSColor colorWithWhite:1 alpha:i == pressed ? 0.18 : 0.08] setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(cell, 6, 5) xRadius:barCorner - 5 yRadius:barCorner - 5] fill];
+        }
+        NSImageSymbolConfiguration *c = [[NSImageSymbolConfiguration configurationWithPointSize:17 weight:NSFontWeightMedium]
+            configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor]]];
+        NSImage *img = [[NSImage imageWithSystemSymbolName:names[i] accessibilityDescription:nil] imageWithSymbolConfiguration:c];
+        NSSize s = img.size;
+        [img drawInRect:NSMakeRect(NSMidX(cell) - s.width / 2, NSMidY(cell) - s.height / 2, s.width, s.height)];
+    }
+}
+
+- (void)mouseDown:(NSEvent *)e {
+    pressed = [self itemAt:e];
+    dragging = NO;
+    from = NSEvent.mouseLocation;
+    origin = self.phone.frame.origin;
+    self.needsDisplay = YES;
+}
+
+- (void)mouseDragged:(NSEvent *)e {
+    NSPoint m = NSEvent.mouseLocation;
+    if (!dragging && hypot(m.x - from.x, m.y - from.y) < 4) return;
+    if (!dragging) { dragging = YES; pressed = -1; self.needsDisplay = YES; }
+    [self.phone setFrameOrigin:NSMakePoint(origin.x + m.x - from.x, origin.y + m.y - from.y)];
+}
+
+- (void)mouseUp:(NSEvent *)e {
+    int p = pressed;
+    pressed = -1;
+    self.needsDisplay = YES;
+    if (dragging || p < 0 || [self itemAt:e] != p) return;
+    char name[64];
+    snprintf(name, sizeof name, "local.myphone.navkey.%d", getpid());
+    if (keyToken == NOTIFY_TOKEN_INVALID) notify_register_check(name, &keyToken);
+    notify_set_state(keyToken, p + 1);
+    notify_post(name);
+}
+
+- (void)rightMouseDown:(NSEvent *)e { notify_post("local.myphone.menu"); }
+@end
+
+// Below the phone, or over its bottom edge if there's no room on screen.
+static void placeBar(void) {
+    NSWindow *w = barView.phone;
+    if (!w) return;
+    NSRect f = w.frame, b = NSMakeRect(NSMinX(f), NSMinY(f) - barGap - barHeight, NSWidth(f), barHeight);
+    if (w.screen && NSMinY(b) < NSMinY(w.screen.visibleFrame)) b.origin.y = NSMinY(f);
+    if (!NSEqualRects(b, bar.frame)) [bar setFrame:b display:YES];
+}
+
+static void showBar(BOOL on) {
+    NSWindow *w = barView.phone;
+    if (!w) return;
+    uint64_t hidden = 0;
+    if (hiddenToken != NOTIFY_TOKEN_INVALID) notify_get_state(hiddenToken, &hidden);
+    if (hidden == 1) on = NO; // turned off in the right-click menu
+    if (on) {
+        if (!w.isVisible || w.isMiniaturized) return;
+        placeBar();
+        if (bar.parentWindow != w) [w addChildWindow:bar ordered:NSWindowAbove];
+    }
+    bar.ignoresMouseEvents = !on;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *c) {
+        c.duration = on ? 0.15 : 0.3;
+        bar.animator.alphaValue = on ? 1 : 0;
+    }];
+}
+
+static NSPanel *floatingPanel(NSRect r, CGFloat radius, NSView *content) {
+    NSPanel *p = [[NSPanel alloc] initWithContentRect:r styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                              backing:NSBackingStoreBuffered defer:NO];
+    p.opaque = NO;
+    p.backgroundColor = NSColor.clearColor;
+    p.hasShadow = NO;
+    p.hidesOnDeactivate = NO;
+    p.releasedWhenClosed = NO;
+    p.alphaValue = 0;
+    p.ignoresMouseEvents = YES;
+    NSVisualEffectView *blur = [[NSVisualEffectView alloc] initWithFrame:r];
+    blur.material = NSVisualEffectMaterialHUDWindow;
+    blur.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    blur.state = NSVisualEffectStateActive;
+    blur.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    blur.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    blur.maskImage = [NSImage imageWithSize:NSMakeSize(2 * radius + 1, 2 * radius + 1) flipped:NO drawingHandler:^BOOL(NSRect m) {
+        [NSColor.blackColor setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:m xRadius:radius yRadius:radius] fill];
+        return YES;
+    }];
+    blur.maskImage.capInsets = NSEdgeInsetsMake(radius, radius, radius, radius); // stretches with the width
+    content.frame = blur.bounds;
+    content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [blur addSubview:content];
+    p.contentView = blur;
+    return p;
+}
+
+// Covers the phone's picture inside its own window, when the phone shows nothing useful (asleep, passcode, a hidden app)
+// or while it's paused. My Phone says what to show; clicks go back to it.
+@interface PhoneOverlay : NSView
+@property(strong) NSTextField *title, *detail;
+@property(strong) NSButton *lock;
+@end
+
+static PhoneOverlay *overlay;
+
+static void tell(const char *what) {
+    char name[64];
+    snprintf(name, sizeof name, "local.myphone.overlay.%s.%d", what, getpid());
+    notify_post(name);
+}
+
+@implementation PhoneOverlay
+- (instancetype)initWithFrame:(NSRect)r {
+    self = [super initWithFrame:r];
+    self.wantsLayer = YES;
+    self.layer.cornerRadius = barCorner;
+    self.layer.masksToBounds = YES;
+    _title = [NSTextField labelWithString:@""];
+    _title.font = [NSFont systemFontOfSize:20 weight:NSFontWeightSemibold];
+    _title.textColor = NSColor.whiteColor;
+    _title.alignment = NSTextAlignmentCenter;
+    _detail = [NSTextField wrappingLabelWithString:@""];
+    _detail.font = [NSFont systemFontOfSize:14];
+    _detail.alignment = NSTextAlignmentCenter;
+    _detail.selectable = NO;
+    _lock = [NSButton buttonWithTitle:@" Lock phone" image:[NSImage imageWithSystemSymbolName:@"lock.fill" accessibilityDescription:nil]
+                               target:self action:@selector(lockPressed)];
+    _lock.attributedTitle = [[NSAttributedString alloc] initWithString:@" Lock phone" attributes:@{
+        NSForegroundColorAttributeName: NSColor.whiteColor, NSFontAttributeName: [NSFont systemFontOfSize:14 weight:NSFontWeightMedium]}];
+    _lock.imagePosition = NSImageLeading;
+    _lock.contentTintColor = NSColor.whiteColor;
+    _lock.bordered = NO;
+    _lock.wantsLayer = YES;
+    _lock.layer.backgroundColor = [NSColor colorWithWhite:1 alpha:0.22].CGColor;
+    _lock.layer.cornerRadius = 18;
+    NSStackView *stack = [NSStackView stackViewWithViews:@[_title, _detail, _lock]];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    stack.spacing = 8;
+    [stack setCustomSpacing:18 afterView:_detail];
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+        [stack.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [_detail.widthAnchor constraintLessThanOrEqualToConstant:240],
+        [_lock.widthAnchor constraintEqualToConstant:140],
+        [_lock.heightAnchor constraintEqualToConstant:36]]];
+    return self;
+}
+- (void)lockPressed { tell("lock"); }
+- (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
+- (void)mouseDown:(NSEvent *)e { tell("click"); }
+- (void)rightMouseDown:(NSEvent *)e { notify_post("local.myphone.menu"); }
+- (void)scrollWheel:(NSEvent *)e {} // never let anything through to a screen you can't see
+@end
+
+static void showOverlay(NSWindow *w, NSDictionary *info) {
+    NSString *kind = info[@"kind"];
+    if (!w || !kind || [kind isEqualToString:@"none"]) { overlay.hidden = YES; return; }
+    if (!overlay) overlay = [[PhoneOverlay alloc] initWithFrame:w.contentView.bounds];
+    if (overlay.superview != w.contentView || w.contentView.subviews.lastObject != overlay) {
+        overlay.frame = w.contentView.bounds;
+        overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [w.contentView addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
+    }
+    BOOL paused = [kind isEqualToString:@"paused"]; // see-through while paused, solid when the picture underneath is blank
+    overlay.layer.backgroundColor = paused ? [NSColor colorWithWhite:0 alpha:0.6].CGColor : [NSColor colorWithWhite:0.09 alpha:1].CGColor;
+    overlay.title.stringValue = info[@"title"] ?: @"";
+    overlay.detail.stringValue = info[@"detail"] ?: @"";
+    overlay.detail.textColor = [NSColor colorWithWhite:paused ? 0.92 : 0.72 alpha:1];
+    overlay.lock.hidden = !paused;
+    overlay.hidden = NO;
+}
+
 static void placeLights(void) {
     NSWindow *w = lightsView.phone;
     if (!w) return;
@@ -155,31 +381,14 @@ void dressWindow(NSWindow *w) {
         if ([v.className isEqualToString:@"NSTitlebarContainerView"]) v.hidden = YES;
     if (lights) return;
     NSRect r = NSMakeRect(0, 0, lightsWidth, lightsHeight);
-    lights = [[NSPanel alloc] initWithContentRect:r styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
-                                          backing:NSBackingStoreBuffered defer:NO];
-    lights.opaque = NO;
-    lights.backgroundColor = NSColor.clearColor;
-    lights.hasShadow = NO;
-    lights.hidesOnDeactivate = NO;
-    lights.releasedWhenClosed = NO;
-    lights.alphaValue = 0;
-    lights.ignoresMouseEvents = YES;
-    NSVisualEffectView *blur = [[NSVisualEffectView alloc] initWithFrame:r];
-    blur.material = NSVisualEffectMaterialHUDWindow;
-    blur.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-    blur.state = NSVisualEffectStateActive;
-    blur.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    blur.maskImage = [NSImage imageWithSize:r.size flipped:NO drawingHandler:^BOOL(NSRect m) {
-        [NSColor.blackColor setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:m xRadius:lightsHeight / 2 yRadius:lightsHeight / 2] fill];
-        return YES;
-    }];
     lightsView = [[PhoneLights alloc] initWithFrame:r];
     lightsView.phone = w;
-    [blur addSubview:lightsView];
-    lights.contentView = blur;
+    lights = floatingPanel(r, lightsHeight / 2, lightsView);
+    barView = [[PhoneBar alloc] initWithFrame:NSMakeRect(0, 0, 300, barHeight)];
+    barView.phone = w;
+    bar = floatingPanel(NSMakeRect(0, 0, 300, barHeight), barCorner, barView);
     for (NSNotificationName n in @[NSWindowDidMoveNotification, NSWindowDidResizeNotification])
-        [NSNotificationCenter.defaultCenter addObserverForName:n object:w queue:nil usingBlock:^(NSNotification *x) { placeLights(); }];
+        [NSNotificationCenter.defaultCenter addObserverForName:n object:w queue:nil usingBlock:^(NSNotification *x) { placeLights(); placeBar(); }];
     // My Phone says when the mouse is over the phone or its controls.
     char name[64];
     snprintf(name, sizeof name, "local.myphone.hover.%d", getpid());
@@ -187,11 +396,20 @@ void dressWindow(NSWindow *w) {
     void (^update)(int) = ^(int token) {
         uint64_t on = 0;
         notify_get_state(token, &on);
-        showLights(on == 1);
+        hoverOn = on == 1;
+        showLights(hoverOn);
+        showBar(hoverOn);
     };
     notify_register_dispatch(name, &t, dispatch_get_main_queue(), update);
     update(t);
-    // Dragging My Phone's navigation bar moves the phone.
+    // What My Phone wants shown over the phone.
+    __weak NSWindow *phone = w;
+    [NSDistributedNotificationCenter.defaultCenter addObserverForName:[NSString stringWithFormat:@"local.myphone.overlay.%d", getpid()]
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { showOverlay(phone, n.userInfo); }];
+    // My Phone says whether the navigation bar is turned off.
+    snprintf(name, sizeof name, "local.myphone.navbar.%d", getpid());
+    notify_register_dispatch(name, &hiddenToken, dispatch_get_main_queue(), ^(int token) { showBar(hoverOn); });
+    // My Phone can also move the phone.
     snprintf(name, sizeof name, "local.myphone.move.%d", getpid());
     notify_register_dispatch(name, &t, dispatch_get_main_queue(), ^(int token) {
         uint64_t to = 0;
