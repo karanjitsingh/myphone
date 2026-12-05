@@ -41,7 +41,7 @@ struct StatusView: View {
             Row(icon: "power", title: "Quit", on: nil, color: .gray, action: model.onQuit)
         }
         .padding(12)
-        .frame(width: 250)
+        .frame(width: 280)
         .environment(\.colorScheme, .dark)
     }
 }
@@ -120,6 +120,6 @@ final class StatusItem: NSObject {
         model.calls = UserDefaults.standard.bool(forKey: "calls")
         showSound()
         let f = item.button?.window?.frame ?? .zero
-        panel.open(topLeft: NSPoint(x: f.midX - 125, y: f.minY - 4))
+        panel.open(topLeft: NSPoint(x: f.midX - 140, y: f.minY - 4))
     }
 }
