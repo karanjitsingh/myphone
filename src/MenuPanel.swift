@@ -149,6 +149,8 @@ final class MenuPanel {
 
     // Fits the panel to its contents, keeping the top where it is.
     func fit() {
+        host.needsLayout = true
+        host.layoutSubtreeIfNeeded() // otherwise the size can be from before the last change
         let s = host.fittingSize, f = panel.frame
         guard s != f.size else { return }
         panel.setFrame(NSRect(x: f.minX, y: f.maxY - s.height, width: s.width, height: s.height), display: true)
@@ -168,6 +170,7 @@ final class MenuPanel {
         panel.setFrameOrigin(o)
         panel.makeKeyAndOrderFront(nil)
         panel.invalidateShadow()
+        DispatchQueue.main.async { [weak self] in self?.fit() } // in case rows were still changing
         let opened = ProcessInfo.processInfo.systemUptime
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let g = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] e in
