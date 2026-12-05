@@ -7,6 +7,12 @@ enum Inbox {
     private static let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("My Phone")
     private static let work = DispatchQueue(label: "inbox")
 
+    // What Send to Mac has delivered, in Finder.
+    static func showFolder() {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(folder)
+    }
+
     static func collect(_ serial: String) {
         work.async {
             for id in lines(["-s", serial, "shell", "ls \(outbox) 2>/dev/null"]).compactMap({ $0.first }) {

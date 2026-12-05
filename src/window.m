@@ -399,6 +399,15 @@ static void showOverlay(NSWindow *w, NSDictionary *info) {
     overlay.hidden = NO;
 }
 
+// Can't be resized smaller than this across its narrow side, keeping the phone's shape (which turns with the phone).
+static void keepMinimum(NSWindow *w) {
+    const CGFloat narrow = 240;
+    NSSize s = w.frame.size;
+    if (s.width < 50 || s.height < 50) return;
+    NSSize m = s.height >= s.width ? NSMakeSize(narrow, round(narrow * s.height / s.width)) : NSMakeSize(round(narrow * s.width / s.height), narrow);
+    if (!NSEqualSizes(w.minSize, m)) w.minSize = m;
+}
+
 static void placeLights(void) {
     NSWindow *w = lightsView.phone;
     if (!w) return;
@@ -456,7 +465,8 @@ void dressWindow(NSWindow *w) {
     barView.phone = w;
     bar = floatingPanel(NSMakeRect(0, 0, 300, barHeight), barCorner, barView);
     for (NSNotificationName n in @[NSWindowDidMoveNotification, NSWindowDidResizeNotification])
-        [NSNotificationCenter.defaultCenter addObserverForName:n object:w queue:nil usingBlock:^(NSNotification *x) { placeLights(); placeBar(); }];
+        [NSNotificationCenter.defaultCenter addObserverForName:n object:w queue:nil usingBlock:^(NSNotification *x) { placeLights(); placeBar(); keepMinimum(w); }];
+    keepMinimum(w);
     // My Phone says when the mouse is over the phone or its controls.
     char name[64];
     snprintf(name, sizeof name, "local.myphone.hover.%d", getpid());
