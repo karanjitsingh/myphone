@@ -26,7 +26,7 @@ iconutil -c icns build/icon.iconset -o "$RES/icon.icns"
 cp build/icon.iconset/icon_256x256.png "$RES/icons/scrcpy.png"
 cp "$(brew --prefix scrcpy)/share/icons/hicolor/256x256/apps/disconnected.png" "$RES/icons/"
 
-clang -O2 -mmacosx-version-min=14.0 -dynamiclib -fobjc-arc -I"$(brew --prefix sdl3)/include" -framework AppKit src/*.m -o "$RES/scroll.dylib"
+clang -O2 -mmacosx-version-min=14.0 -dynamiclib -fobjc-arc -I"$(brew --prefix sdl3)/include" -framework AppKit -framework QuartzCore src/*.m -o "$RES/scroll.dylib"
 swiftc -O -target arm64-apple-macos14.0 src/*.swift -o "$APP/Contents/MacOS/MyPhone"
 ./sign.sh "$RES/scroll.dylib"
 ./sign.sh "$APP"

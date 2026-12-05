@@ -2,6 +2,7 @@
 // Both are child windows of the phone window, so macOS moves them with it.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
+#import <QuartzCore/QuartzCore.h>
 #include <notify.h>
 
 static const CGFloat lightsWidth = 78, lightsHeight = 28, lightsGap = 6, barSpace = 50; // keep in step with NavBar.swift
@@ -256,8 +257,10 @@ static NSPanel *floatingPanel(NSRect r, CGFloat radius, NSView *content) {
 // Covers the phone's picture inside its own window, when the phone shows nothing useful (asleep, passcode, a hidden app)
 // or while it's paused. My Phone says what to show; clicks go back to it.
 @interface PhoneOverlay : NSView
-@property(strong) NSTextField *title, *detail;
+@property(strong) NSTextField *title, *detail, *dots, *hint;
 @property(strong) NSButton *lock;
+@property(strong) NSImageView *icon;
+@property(copy) NSString *kind;
 @end
 
 static PhoneOverlay *overlay;
@@ -294,10 +297,25 @@ static void tell(const char *what) {
     _lock.wantsLayer = YES;
     _lock.layer.backgroundColor = [NSColor colorWithWhite:1 alpha:0.22].CGColor;
     _lock.layer.cornerRadius = 18;
-    NSStackView *stack = [NSStackView stackViewWithViews:@[_title, _detail, _lock]];
+    // For the passcode: a lock, and a dot for each key typed (the keys themselves go straight to the phone).
+    NSImageSymbolConfiguration *big = [[NSImageSymbolConfiguration configurationWithPointSize:30 weight:NSFontWeightMedium]
+        configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor]]];
+    _icon = [NSImageView imageViewWithImage:[[NSImage imageWithSystemSymbolName:@"lock.fill" accessibilityDescription:nil] imageWithSymbolConfiguration:big]];
+    _dots = [NSTextField labelWithString:@""];
+    _dots.font = [NSFont systemFontOfSize:22 weight:NSFontWeightBold];
+    _dots.textColor = NSColor.whiteColor;
+    _dots.alignment = NSTextAlignmentCenter;
+    _dots.wantsLayer = YES;
+    _hint = [NSTextField labelWithString:@"Or unlock it on your phone."];
+    _hint.font = [NSFont systemFontOfSize:12];
+    _hint.textColor = [NSColor colorWithWhite:0.5 alpha:1];
+    _hint.alignment = NSTextAlignmentCenter;
+    NSStackView *stack = [NSStackView stackViewWithViews:@[_icon, _title, _dots, _detail, _lock, _hint]];
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
     stack.spacing = 8;
+    [stack setCustomSpacing:16 afterView:_icon];
     [stack setCustomSpacing:18 afterView:_detail];
+    [stack setCustomSpacing:28 afterView:_lock];
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[
@@ -317,9 +335,46 @@ static void tell(const char *what) {
 - (void)scrollWheel:(NSEvent *)e {} // never let anything through to a screen you can't see
 @end
 
+// Passcode: dots for the keys typed, "Checking…" after Return, and a shake if the phone is still locked afterwards.
+static int typed, attempt;
+static BOOL checking;
+static NSString *const passcodeHelp = @"Type it on your keyboard, then press Return.";
+
+static void showDots(void) {
+    NSMutableString *d = [NSMutableString string];
+    for (int i = 0; i < MIN(typed, 16); i++) [d appendString:i ? @" ●" : @"●"];
+    overlay.dots.stringValue = d;
+    overlay.dots.hidden = typed == 0;
+}
+
+BOOL myphonePasscodeShowing(void) { return overlay && !overlay.hidden && [overlay.kind isEqualToString:@"passcode"]; }
+
+// From scroll.m, as keys go to the phone: 1 a character, 2 delete, 3 Return.
+void myphonePasscodeKey(int what) {
+    if (!myphonePasscodeShowing()) return;
+    if (what == 1) { if (checking) { checking = NO; typed = 0; } typed++; overlay.detail.stringValue = passcodeHelp; }
+    else if (what == 2) { if (typed > 0) typed--; }
+    else if (what == 3 && typed > 0 && !checking) {
+        checking = YES;
+        overlay.detail.stringValue = @"Checking…";
+        int mine = ++attempt;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (mine != attempt || !checking || !myphonePasscodeShowing()) return;
+            checking = NO; // still locked
+            CAKeyframeAnimation *shake = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
+            shake.values = @[@0, @-12, @12, @-8, @8, @-4, @0];
+            shake.duration = 0.4;
+            [overlay.dots.layer addAnimation:shake forKey:@"shake"];
+            overlay.detail.stringValue = @"Wrong passcode. Try again.";
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ typed = 0; showDots(); });
+        });
+    }
+    showDots();
+}
+
 static void showOverlay(NSWindow *w, NSDictionary *info) {
     NSString *kind = info[@"kind"];
-    if (!w || !kind || [kind isEqualToString:@"none"]) { overlay.hidden = YES; return; }
+    if (!w || !kind || [kind isEqualToString:@"none"]) { overlay.hidden = YES; overlay.kind = @"none"; typed = 0; checking = NO; return; }
     if (!overlay) overlay = [[PhoneOverlay alloc] initWithFrame:w.contentView.bounds];
     if (overlay.superview != w.contentView || w.contentView.subviews.lastObject != overlay) {
         overlay.frame = w.contentView.bounds;
@@ -332,6 +387,15 @@ static void showOverlay(NSWindow *w, NSDictionary *info) {
     overlay.detail.stringValue = info[@"detail"] ?: @"";
     overlay.detail.textColor = [NSColor colorWithWhite:paused ? 0.92 : 0.72 alpha:1];
     overlay.lock.hidden = !paused;
+    BOOL passcode = [kind isEqualToString:@"passcode"];
+    if (passcode && ![overlay.kind isEqualToString:@"passcode"]) { typed = 0; checking = NO; } // a fresh lock screen
+    overlay.kind = kind;
+    overlay.icon.hidden = overlay.hint.hidden = !passcode;
+    if (passcode) {
+        overlay.title.stringValue = @"Enter your passcode";
+        if (!checking && ![overlay.detail.stringValue hasPrefix:@"Wrong"]) overlay.detail.stringValue = passcodeHelp;
+        showDots();
+    } else overlay.dots.hidden = YES;
     overlay.hidden = NO;
 }
 
