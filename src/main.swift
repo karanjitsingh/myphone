@@ -170,22 +170,34 @@ func finishSwitch(_ r: Resume, link: Link, waited: Double = 0) {
 }
 
 // Opens the phone window, or brings it forward.
+var focusAsked = Date.distantPast // when the phone window was last asked for
+
+// macOS lets an app come forward only when the active app hands over. A click in the menu doesn't make
+// My Phone active, so take the focus outright, then pass it to the phone window.
+func bringForward(_ p: Process) {
+    NSApp.activate(ignoringOtherApps: true)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+        if let app = NSRunningApplication(processIdentifier: p.processIdentifier) {
+            NSApp.yieldActivation(to: app)
+            app.activate(from: .current, options: [])
+        }
+        notify_post("local.myphone.focus")
+    }
+}
+
+// A window that's still opening can't take the focus yet, so wait until it's on screen.
+func bringForwardWhenShown(_ p: Process, waited: Double = 0) {
+    guard mirror === p, p.isRunning, waited < 20 else { return }
+    if companion?.windowNumber != nil { bringForward(p); return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { bringForwardWhenShown(p, waited: waited + 0.1) }
+}
+
 func openPhone() {
     if Setup.needed { Setup.shared.show(); return }
-    if Trouble.shared.frozen != nil { Trouble.shared.retry(); return }
-    if let p = mirror, p.isRunning {
-        // macOS lets an app come forward only when the active app hands over. A click in the menu doesn't make
-        // My Phone active, so take the focus outright, then pass it to the phone window.
-        NSApp.activate(ignoringOtherApps: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            if let app = NSRunningApplication(processIdentifier: p.processIdentifier) {
-                NSApp.yieldActivation(to: app)
-                app.activate(from: .current, options: [])
-            }
-            notify_post("local.myphone.focus")
-        }
-        return
-    }
+    if let p = mirror, p.isRunning, Trouble.shared.frozen == nil { bringForward(p); return }
+    // Opening takes a few seconds. Take the focus now, while the click still counts, and pass it on once the window is up.
+    NSApp.activate(ignoringOtherApps: true)
+    focusAsked = Date()
     Trouble.shared.retry()
 }
 
@@ -261,6 +273,10 @@ func start(_ resume: Resume? = nil) {
             companion?.begin(paused: resume?.paused ?? false)
             watcher = ConnectionWatcher(serial: serial, phone: phone, pid: p.processIdentifier) { switchConnection($0, from: serial, phone: phone) }
             Trouble.shared.clear(whenOpen: p)
+            if Date().timeIntervalSince(focusAsked) < 30 { // asked for, not reopening by itself
+                focusAsked = .distantPast
+                bringForwardWhenShown(p)
+            }
             if let r = resume { finishSwitch(r, link: isWifi(serial) ? .wifi : .cable) }
         }
         p.waitUntilExit()
