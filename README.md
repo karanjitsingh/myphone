@@ -85,3 +85,7 @@ It installs anything else it needs, then puts My Phone in Applications and opens
 [AGENTS.md](AGENTS.md) explains how the code works, for coding agents and people.
 
 My Phone uses [scrcpy](https://github.com/Genymobile/scrcpy) to show and control the phone.
+
+## License
+
+[MIT](LICENSE). The "disconnected" icon in the built app comes from scrcpy, which uses the [Apache License 2.0](https://github.com/Genymobile/scrcpy/blob/master/LICENSE).

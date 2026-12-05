@@ -35,6 +35,7 @@ if [ "${1:-}" = share ]; then
   mkdir "build/My Phone"
   ditto "$APP" "build/My Phone/My Phone.app"
   cp README.md "build/My Phone/Read me first.txt"
+  cp LICENSE "build/My Phone/License.txt"
   ditto -c -k --norsrc --keepParent "build/My Phone" "build/My Phone.zip"
   rm -r "build/My Phone"
 fi
