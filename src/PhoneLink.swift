@@ -67,7 +67,7 @@ enum PhoneLink {
     }
 
     // Once the link works, wireless debugging isn't needed, and leaving it on makes Android ask about every new network.
-    private static func stopWirelessDebugging() {
+    static func stopWirelessDebugging() {
         guard lines(["-s", serial, "shell", "settings get global adb_wifi_enabled"]).first?.first == "1" else { return }
         quiet(["-s", serial, "shell", "settings put global adb_wifi_enabled 0"])
         logger.notice("link: turned off wireless debugging")
