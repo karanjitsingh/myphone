@@ -8,7 +8,7 @@ final class StatusModel: ObservableObject {
     @Published var keep = true
     @Published var microphone = ""
     @Published var speaker = ""
-    var onRetry = {}, onOpen = {}, onSetup = {}, onKeep = {}, onNotify = {}, onCalls = {}, onSound: (Bool) -> Void = { _ in }, onQuit = {}
+    var onRetry = {}, onOpen = {}, onSetup = {}, onKeep = {}, onFiles = {}, onNotify = {}, onCalls = {}, onSound: (Bool) -> Void = { _ in }, onQuit = {}
 }
 
 struct StatusView: View {
@@ -40,6 +40,7 @@ struct StatusView: View {
                 Row(icon: "speaker.wave.2.fill", title: "Speaker", on: nil, color: .orange, value: model.speaker) { model.onSound(false) }
             }
             .disabled(!model.calls).opacity(model.calls ? 1 : 0.4)
+            Row(icon: "tray.and.arrow.down.fill", title: "Received files", on: nil, color: .purple, action: model.onFiles)
             if !model.open { Row(icon: "qrcode", title: "Set up a phone", on: nil, color: .gray, action: model.onSetup) }
             Row(icon: "power", title: "Quit", on: nil, color: .gray, action: model.onQuit)
         }
@@ -86,6 +87,10 @@ final class StatusItem: NSObject {
         model.onRetry = { [weak self] in self?.panel.close(); Trouble.shared.retry() }
         model.onOpen = { [weak self] in self?.panel.close(); openPhone() }
         model.onSetup = { [weak self] in self?.panel.close(); Setup.shared.show() }
+        model.onFiles = { [weak self] in
+            self?.panel.close()
+            Inbox.showFolder()
+        }
         model.onKeep = { [weak self] in
             let on = !PhoneLink.keep
             UserDefaults.standard.set(on, forKey: "keepConnected")
