@@ -22,6 +22,7 @@ public class Agent {
     static boolean debug;
     static final int CNXN = 0x4e584e43, OPEN = 0x4e45504f, OKAY = 0x59414b4f, CLSE = 0x45534c43, WRTE = 0x45545257;
     static final int VERSION = 0x01000001, MAX = 256 * 1024;
+    static final int WINDOW = 32 * 1024 * 1024; // with delayed acks: how much the Mac may send before hearing back, as adbd does
 
     static void log(String s) { System.out.println(new java.util.Date() + " " + s); System.out.flush(); }
 
@@ -132,6 +133,9 @@ public class Agent {
         final OutputStream out;
         final Map<Integer, Stream> streams = new ConcurrentHashMap<>();
         int next = 1, max = MAX;
+        // adb's "delayed ack": instead of waiting for an OKAY after every packet, each side may send up to a window of bytes
+        // and is told as they're used. Without it, every packet waits a full Wi-Fi round trip, which limits the video.
+        boolean delayed;
 
         Session(Socket s) throws IOException {
             in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 65536));
@@ -148,6 +152,13 @@ public class Agent {
 
         void send(int cmd, int a0, int a1) throws IOException { send(cmd, a0, a1, null, 0, 0); }
 
+        // OKAY carries the number of bytes used when delayed acks are on.
+        void ready(int id, int remote, int bytes) throws IOException {
+            if (!delayed) { send(OKAY, id, remote); return; }
+            byte[] b = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(bytes).array();
+            send(OKAY, id, remote, b, 0, 4);
+        }
+
         void run() throws Exception {
             byte[] h = new byte[24];
             try {
@@ -161,6 +172,7 @@ public class Agent {
                     in.readFully(data);
                     if (cmd == CNXN) {
                         max = Math.min(MAX, a1);
+                        delayed = new String(data, StandardCharsets.UTF_8).contains("delayed_ack");
                         byte[] banner = banner();
                         send(CNXN, VERSION, MAX, banner, 0, banner.length);
                     } else if (cmd == OPEN) {
@@ -168,18 +180,22 @@ public class Agent {
                         Stream st = Stream.make(this, next++, a0, service);
                         if (st == null) send(CLSE, 0, a0);
                         else {
+                            if (delayed) st.window(a1); // what the Mac will accept before acknowledging
                             streams.put(st.id, st);
-                            send(OKAY, st.id, a0);
+                            ready(st.id, a0, WINDOW);
                             st.start();
                         }
                     } else if (cmd == OKAY) {
                         Stream st = streams.get(a1);
-                        if (st != null) st.ready.release();
+                        if (st != null) {
+                            if (delayed && len == 4) st.acked(ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).getInt());
+                            else st.ready.release();
+                        }
                     } else if (cmd == WRTE) {
                         Stream st = streams.get(a1);
                         if (st != null) {
                             st.received(data);
-                            send(OKAY, a1, a0);
+                            ready(a1, a0, data.length);
                         }
                     } else if (cmd == CLSE) {
                         Stream st = streams.get(a1);
@@ -195,7 +211,7 @@ public class Agent {
             String p = "";
             for (String k : new String[] {"ro.product.name", "ro.product.model", "ro.product.device"})
                 p += k + "=" + prop(k) + ";";
-            return ("device::" + p + "features=").getBytes(StandardCharsets.UTF_8);
+            return ("device::" + p + "features=" + (delayed ? "delayed_ack" : "")).getBytes(StandardCharsets.UTF_8);
         }
     }
 
@@ -211,6 +227,14 @@ public class Agent {
         final int id, remote;
         final Semaphore ready = new Semaphore(1); // adb sends one packet at a time, then waits for OKAY
         volatile boolean closed;
+        private long window = -1; // bytes the Mac will still accept, with delayed acks; -1 without them
+
+        synchronized void window(int bytes) { window = bytes; }
+
+        synchronized void acked(int bytes) {
+            window += bytes;
+            notifyAll();
+        }
 
         Stream(Session s, int id, int remote) { session = s; this.id = id; this.remote = remote; }
 
@@ -237,7 +261,14 @@ public class Agent {
         void write(byte[] b, int off, int len) throws Exception {
             while (len > 0 && !closed) {
                 int n = Math.min(len, session.max);
-                ready.acquire();
+                if (window < 0) {
+                    ready.acquire();
+                } else {
+                    synchronized (this) {
+                        while (window <= 0 && !closed) wait();
+                        window -= n;
+                    }
+                }
                 if (closed) return;
                 session.send(WRTE, id, remote, b, off, n);
                 if (debug) log("out WRTE " + id + " " + n);
@@ -249,7 +280,7 @@ public class Agent {
         // Copies from the phone side until it ends, then closes.
         void pump(InputStream from) {
             new Thread(() -> {
-                byte[] b = new byte[64 * 1024];
+                byte[] b = new byte[256 * 1024];
                 try { for (int n; (n = from.read(b)) > 0; ) write(b, 0, n); } catch (Exception e) { }
                 close();
             }).start();
@@ -261,6 +292,7 @@ public class Agent {
                 closed = true;
             }
             ready.release();
+            synchronized (this) { notifyAll(); }
             session.streams.remove(id);
             ended();
             try { session.send(CLSE, id, remote); } catch (Exception e) { }

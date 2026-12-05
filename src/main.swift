@@ -30,6 +30,9 @@ func makeProcess(_ tool: String, _ args: [String]) -> Process {
     p.arguments = args
     var env = ProcessInfo.processInfo.environment
     env["PATH"] = bin + ":/usr/bin:/bin:/usr/sbin:/sbin"
+    // Lets adb keep sending without waiting for each piece to be confirmed, so Wi-Fi round trips don't slow the video.
+    // It only applies to an adb server started with it; see restartAdbIfSlow.
+    env["ADB_BURST_MODE"] = "1"
     p.environment = env
     p.standardInput = FileHandle.nullDevice
     p.standardOutput = FileHandle.nullDevice
@@ -46,6 +49,16 @@ func namedCopy() -> URL? {
     try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
     try? fm.removeItem(at: to)
     return (try? fm.copyItem(at: from, to: to)) == nil ? nil : to
+}
+
+// An adb server started some other way (another app, or before this setting existed) doesn't use burst mode,
+// which makes the phone several times slower over Wi-Fi. Restart it once so it does.
+func restartAdbIfSlow() {
+    let status = lines(["server-status"]).joined().joined()
+    guard status.contains("burst_mode: false") else { return }
+    quiet(["kill-server"])
+    quiet(["start-server"])
+    logger.notice("restarted adb in burst mode")
 }
 
 func pkill(_ args: [String]) {
@@ -341,9 +354,14 @@ class Delegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        if !CommandLine.arguments.contains("--background") { openPhone() }
         if UserDefaults.standard.bool(forKey: "calls") { Calls.askForMicrophone() } // macOS can forget after an update
-        if !Setup.needed { PhoneNotifications.shared.start() } // also listens for Send to Mac
+        DispatchQueue.global().async {
+            restartAdbIfSlow()
+            DispatchQueue.main.async {
+                if !CommandLine.arguments.contains("--background") { openPhone() }
+                if !Setup.needed { PhoneNotifications.shared.start() } // also listens for Send to Mac
+            }
+        }
     }
     private var status: StatusItem?
     private let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
