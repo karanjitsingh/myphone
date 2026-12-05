@@ -51,7 +51,7 @@ enum PhoneLink {
 
     // The Send to Mac app starts wireless debugging after the phone restarts, so the program can be started again.
     // Keeps it up to date and lets it change that one setting.
-    static let appVersion = 6
+    static let appVersion = 7
 
     static func prepareApp(_ serial: String) {
         guard let apk = Bundle.main.path(forResource: "share", ofType: "apk") else { return }
