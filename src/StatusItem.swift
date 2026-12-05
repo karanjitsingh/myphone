@@ -4,7 +4,8 @@ import SwiftUI
 final class StatusModel: ObservableObject {
     @Published var open = false
     @Published var notify = true
-    var onRetry = {}, onOpen = {}, onNotify = {}, onQuit = {}
+    @Published var calls = false
+    var onRetry = {}, onOpen = {}, onNotify = {}, onCalls = {}, onQuit = {}
 }
 
 struct StatusView: View {
@@ -29,6 +30,7 @@ struct StatusView: View {
                 Row(icon: "iphone", title: model.open ? "Show phone" : "Open phone", on: nil, color: .blue, action: model.onOpen)
             }
             Row(icon: "bell.fill", title: "Notifications", on: model.notify, color: .pink, action: model.onNotify)
+            Row(icon: "phone.fill", title: "Calls on this Mac", on: model.calls, color: .green, action: model.onCalls)
             Row(icon: "power", title: "Quit", on: nil, color: .gray, action: model.onQuit)
         }
         .padding(12)
@@ -72,6 +74,12 @@ final class StatusItem: NSObject {
             UserDefaults.standard.set(on, forKey: "notify")
             self?.model.notify = on
         }
+        model.onCalls = { [weak self] in
+            let on = !UserDefaults.standard.bool(forKey: "calls")
+            UserDefaults.standard.set(on, forKey: "calls")
+            self?.model.calls = on
+            if on { Calls.askForMicrophone() }
+        }
         model.onQuit = { NSApp.terminate(nil) }
     }
 
@@ -79,6 +87,7 @@ final class StatusItem: NSObject {
         if panel.justClosed { return } // this click closed it
         model.open = mirror?.isRunning == true && Trouble.shared.frozen == nil
         model.notify = UserDefaults.standard.bool(forKey: "notify")
+        model.calls = UserDefaults.standard.bool(forKey: "calls")
         let f = item.button?.window?.frame ?? .zero
         panel.open(topLeft: NSPoint(x: f.midX - 125, y: f.minY - 4))
     }

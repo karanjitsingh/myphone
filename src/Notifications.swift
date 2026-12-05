@@ -152,9 +152,12 @@ final class PhoneNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     private func show(_ r: String, _ package: String, _ serial: String, _ now: Int, _ rings: Bool) {
         guard let key = match("\\n\\s+key=([^\\n]+)", r), key.hasPrefix("0|"), // skips Secure Folder and work profiles
-              let importance = match("importance=(\\d)", r).flatMap({ Int($0) }), importance >= 3, // silent ones stay silent
               let updated = match("mUpdateTimeMs=(\\d+)", r).flatMap({ Int($0) }), now - updated < 15000,
               !r.contains("mIntercept=true") else { return } // Do Not Disturb
+        if r.contains("category=call"), UserDefaults.standard.bool(forKey: "calls") {
+            Calls.shared.begin(serial, name: extra("title", r) ?? "", rings: rings)
+        }
+        guard let importance = match("importance=(\\d)", r).flatMap({ Int($0) }), importance >= 3 else { return } // silent ones stay silent
         let flags = match("\\n\\s+flags=([^\\n]*)", r) ?? ""
         let bits = flags.hasPrefix("0x") ? Int(flags.dropFirst(2), radix: 16) ?? 0 : Int(flags) ?? 0
         func has(_ name: String, _ bit: Int) -> Bool { flags.contains(name) || bits & bit != 0 }

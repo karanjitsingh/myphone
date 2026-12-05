@@ -28,5 +28,6 @@
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Used to find and connect to your phone over Wi-Fi.</string>
+  <key>NSMicrophoneUsageDescription</key><string>So callers can hear you when you answer your phone on this Mac.</string>
 </dict>
 </plist>
