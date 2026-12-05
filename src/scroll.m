@@ -7,6 +7,9 @@
 #include <notify.h>
 #include <time.h>
 
+BOOL myphonePasscodeShowing(void); // window.m
+void myphonePasscodeKey(int what);
+
 typedef void (*Scroll)(id, SEL, NSEvent *);
 static Scroll original;
 static double speed = 1.0;
@@ -141,6 +144,15 @@ static bool SDLCALL filter(void *data, SDL_Event *e) {
             notify_post(name);
             return false;
         }
+    }
+    // On the passcode screen, let the overlay draw a dot per key (it never sees which key).
+    if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && myphonePasscodeShowing()
+        && !(e->key.mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL | SDL_KMOD_ALT))) {
+        SDL_Keycode k = e->key.key;
+        if (k == SDLK_BACKSPACE) myphonePasscodeKey(2);
+        else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) myphonePasscodeKey(3);
+        else if ((k >= SDLK_0 && k <= SDLK_9) || (k >= SDLK_A && k <= SDLK_Z) || (k >= SDLK_KP_1 && k <= SDLK_KP_0) || (k > 0x20 && k < 0x7f))
+            myphonePasscodeKey(1);
     }
     if (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_TEXT_INPUT) {
         uint64_t state = 0;
