@@ -2,3 +2,4 @@ build/
 .DS_Store
 *.keystore
 *.keychain-db
+build-tools/

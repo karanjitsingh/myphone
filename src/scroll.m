@@ -258,6 +258,16 @@ __attribute__((constructor)) static void setup(void) {
             for (NSWindow *w in NSApp.windows) if (w.isVisible && (w.styleMask & NSWindowStyleMaskTitled)) [w makeKeyAndOrderFront:nil];
         });
     });
+    // My Phone closes the window before the Mac sleeps, the same way as clicking close, so the phone's screen stays off.
+    char quit[64];
+    snprintf(quit, sizeof quit, "local.myphone.quit.%d", getpid());
+    notify_register_dispatch(quit, &t, dispatch_get_main_queue(), ^(int x) {
+        bool (*push)(SDL_Event *) = (bool (*)(SDL_Event *))dlsym(RTLD_DEFAULT, "SDL_PushEvent");
+        SDL_Event e;
+        SDL_zero(e);
+        e.type = SDL_EVENT_QUIT;
+        if (push) push(&e);
+    });
     notify_register_dispatch("local.myphone.screenon", &t, dispatch_get_main_queue(), ^(int x) {
         pushKeyMod(SDLK_O, true, SDL_KMOD_LALT | SDL_KMOD_LSHIFT); pushKeyMod(SDLK_O, false, SDL_KMOD_LALT | SDL_KMOD_LSHIFT);
     });

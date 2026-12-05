@@ -24,7 +24,7 @@ class Ref(int): pass
 ICON, TRANSLUCENT = Ref(0x7f010000), Ref(0x01030010)
 
 def el(tag, attrs=None, *kids): return tag, attrs or {}, kids
-manifest = el('manifest', {'package': 'local.myphone.share', 'versionCode': 4, 'versionName': '4.0'},
+manifest = el('manifest', {'package': 'local.myphone.share', 'versionCode': 6, 'versionName': '6.0'},
     el('uses-sdk', {'minSdkVersion': 30, 'targetSdkVersion': 36}),
     el('uses-permission', {'name': 'android.permission.RECEIVE_BOOT_COMPLETED'}),
     el('uses-permission', {'name': 'android.permission.ACCESS_NETWORK_STATE'}),
@@ -38,6 +38,10 @@ manifest = el('manifest', {'package': 'local.myphone.share', 'versionCode': 4, '
                 el('action', {'name': 'android.intent.action.SEND_MULTIPLE'}),
                 el('category', {'name': 'android.intent.category.DEFAULT'}),
                 el('data', {'mimeType': '*/*'}))),
+        el('activity', {'name': 'local.myphone.share.MainActivity', 'label': 'My Phone', 'exported': True},
+            el('intent-filter', {},
+                el('action', {'name': 'android.intent.action.MAIN'}),
+                el('category', {'name': 'android.intent.category.LAUNCHER'}))),
         # Only the system, adb (which holds DUMP) and this app's own alarms can call it.
         el('receiver', {'name': 'local.myphone.share.Restart', 'exported': True, 'permission': 'android.permission.DUMP'},
             el('intent-filter', {},
