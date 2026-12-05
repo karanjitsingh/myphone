@@ -415,6 +415,8 @@ final class Companion: NSObject {
     }
 
     private func place() {
+        // A drag whose end was missed (the bar was hidden or moved mid-drag) would otherwise stop the bar following for good.
+        if drag != nil, NSEvent.pressedMouseButtons & 1 == 0 { drag = nil }
         if drag != nil { return }
         guard let w = phoneWindow() else { setHover(false); panel.orderOut(nil); bar.orderOut(nil); return }
         if w.frame != lastFrame { lastFrame = w.frame; movedAt = Date() }
