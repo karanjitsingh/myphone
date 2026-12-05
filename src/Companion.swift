@@ -14,8 +14,6 @@ final class Companion: NSObject {
 
     private let serial: String
     private let pid: pid_t
-    private let panel: NSPanel
-    private let bar: NSPanel
     private let model = MenuModel()
     private lazy var menu = MenuPanel(MenuView(model: model))
     private var volumeMax = 15
@@ -34,16 +32,12 @@ final class Companion: NSObject {
     var locksOnClose: Bool { !viewOnly && !paused && !locked && prefs.bool(forKey: "screenOff") }
     private var drops: Drops?
     private var clipboard: Clipboard?
-    private var drag: (phone: NSPoint, bar: NSPoint, panel: NSPoint)? // where things were when a drag began
     private var overAt = Date.distantPast
     private let prefs = UserDefaults.standard
     private(set) var lastFrame = NSRect.zero
     var windowNumber: Int? { phoneWindow()?.number }
     private var movedAt = Date.distantPast
     private var tick = 0
-    private let titleLabel = NSTextField(labelWithString: "")
-    private let detailLabel = NSTextField(wrappingLabelWithString: "")
-    private let lockButton = NavButton(frame: .zero)
     private var status: Process?
     private var timer: Timer?
     private var buffer = ""
@@ -76,63 +70,7 @@ final class Companion: NSObject {
     init(serial: String, pid: pid_t) {
         self.serial = serial
         self.pid = pid
-        func makePanel() -> NSPanel {
-            let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            p.isOpaque = false
-            p.backgroundColor = .clear
-            p.hasShadow = false
-            p.hidesOnDeactivate = false
-            p.isReleasedWhenClosed = false
-            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-            return p
-        }
-        panel = makePanel()
-        bar = makePanel()
-        bar.alphaValue = 0
         super.init()
-
-        let view = ClickView()
-        view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor(white: 0.09, alpha: 1).cgColor
-        view.layer?.cornerRadius = NavBar.corner
-        view.onClick = { [weak self] in self?.clicked() }
-        titleLabel.font = .systemFont(ofSize: 20, weight: .semibold)
-        titleLabel.textColor = .white
-        detailLabel.font = .systemFont(ofSize: 14)
-        detailLabel.textColor = NSColor(white: 0.72, alpha: 1)
-        detailLabel.alignment = .center
-        detailLabel.isSelectable = false
-        lockButton.attributedTitle = NSAttributedString(string: " Lock phone", attributes: [
-            .foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 14, weight: .medium)])
-        lockButton.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)
-        lockButton.imagePosition = .imageLeading
-        lockButton.imageHugsTitle = true
-        lockButton.contentTintColor = .white
-        lockButton.isBordered = false
-        lockButton.wantsLayer = true
-        lockButton.layer?.backgroundColor = NSColor(white: 1, alpha: 0.22).cgColor
-        lockButton.layer?.cornerRadius = 18
-        lockButton.target = self
-        lockButton.action = #selector(lockFromPause)
-        view.button = lockButton
-        let stack = NSStackView(views: [titleLabel, detailLabel, lockButton])
-        stack.setCustomSpacing(18, after: detailLabel)
-        stack.orientation = .vertical
-        stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            detailLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 240),
-            lockButton.widthAnchor.constraint(equalToConstant: 140),
-            lockButton.heightAnchor.constraint(equalToConstant: 36),
-        ])
-        panel.contentView = view
-        bar.contentView = NavBar { [weak self] key in
-            guard let self = self, !self.paused else { return }
-            self.send("input keyevent " + key)
-        }
     }
 
     func begin(paused startPaused: Bool) {
@@ -145,6 +83,18 @@ final class Companion: NSObject {
         notify_set_state(closeToken, viewOnly ? 0 : 1)
         notify_register_dispatch("local.myphone.closing.\(pid)", &closingToken, .main) { [weak self] _ in self?.windowClosed() }
         notify_register_dispatch("local.myphone.menu", &menuToken, .main) { [weak self] _ in self?.openMenu() }
+        // The message over the phone is drawn inside its window by window.m; clicks on it come here.
+        notify_register_dispatch("local.myphone.overlay.click.\(pid)", &overlayClickToken, .main) { [weak self] _ in self?.clicked() }
+        notify_register_dispatch("local.myphone.overlay.lock.\(pid)", &overlayLockToken, .main) { [weak self] _ in self?.lockFromPause() }
+        // The navigation bar is drawn in the phone window by window.m; its presses come here.
+        notify_register_dispatch("local.myphone.navkey.\(pid)", &navKeyToken, .main) { [weak self] t in
+            var n: UInt64 = 0
+            notify_get_state(t, &n)
+            guard let self = self, !self.paused, (1...3).contains(n) else { return }
+            self.send("input keyevent " + ["KEYCODE_BACK", "KEYCODE_HOME", "KEYCODE_APP_SWITCH"][Int(n) - 1])
+        }
+        notify_register_check("local.myphone.navbar.\(pid)", &navBarToken)
+        showNavBar()
         buildMenu()
         applyAwake()
         // Keep the phone's on-screen keyboard out of the way while the Mac's keyboard is in use.
@@ -198,8 +148,28 @@ final class Companion: NSObject {
         notify_cancel(menuToken)
         if let a = awake, a.isRunning { a.terminate() }
         if let s = status, s.isRunning { s.terminate() }
-        panel.orderOut(nil)
-        bar.orderOut(nil)
+        overlay(.none)
+        notify_cancel(overlayClickToken)
+        notify_cancel(overlayLockToken)
+        notify_cancel(navKeyToken)
+        notify_cancel(navBarToken)
+    }
+
+    private var navKeyToken: Int32 = 0, navBarToken: Int32 = 0, overlayClickToken: Int32 = 0, overlayLockToken: Int32 = 0
+    private var shown: [String: String] = [:]
+
+    // Asks window.m to show a message over the phone, or none.
+    private func overlay(_ b: Blank, title: String = "", detail: String = "") {
+        let kind = ["none", "asleep", "passcode", "hidden", "paused"][[Blank.none, .asleep, .passcode, .hidden, .paused].firstIndex(of: b)!]
+        let info = ["kind": kind, "title": title, "detail": detail]
+        shown = info
+        DistributedNotificationCenter.default().postNotificationName(Notification.Name("local.myphone.overlay.\(pid)"), object: nil,
+                                                                     userInfo: info, deliverImmediately: true)
+    }
+
+    private func showNavBar() {
+        notify_set_state(navBarToken, prefs.bool(forKey: "hideNavBar") ? 1 : 0)
+        notify_post("local.myphone.navbar.\(pid)")
     }
 
     private func receive(_ text: String) {
@@ -264,9 +234,6 @@ final class Companion: NSObject {
             self?.menu.close()
             self?.send(Companion.lockScript)
         }
-        (panel.contentView as? ClickView)?.onRightClick = { [weak self] in self?.openMenu() }
-        (bar.contentView as? NavBar)?.onRightClick = { [weak self] in self?.openMenu() }
-        (bar.contentView as? NavBar)?.onDrag = { [weak self] in self?.dragged($0) }
         updateMenu()
     }
 
@@ -315,7 +282,7 @@ final class Companion: NSObject {
     private func toggleBar() {
         prefs.set(!prefs.bool(forKey: "hideNavBar"), forKey: "hideNavBar")
         updateMenu()
-        place()
+        showNavBar()
     }
 
     private func toggleAwake() {
@@ -350,28 +317,17 @@ final class Companion: NSObject {
 
     func show(_ next: Blank) {
         blank = next
-        // See-through while paused, solid when the picture underneath is blank.
-        lockButton.isHidden = next != .paused
-        panel.contentView?.layer?.backgroundColor = (next == .paused ? NSColor(white: 0, alpha: 0.6) : NSColor(white: 0.09, alpha: 1)).cgColor
-        detailLabel.textColor = NSColor(white: next == .paused ? 0.92 : 0.72, alpha: 1)
         switch next {
-        case .none: break
-        case .asleep:
-            titleLabel.stringValue = "Phone is asleep"
-            detailLabel.stringValue = "Click to wake it"
-        case .paused:
-            titleLabel.stringValue = "Paused"
-            detailLabel.stringValue = "You're using your phone. Click to continue here."
-        case .passcode:
-            titleLabel.stringValue = "Enter your passcode"
-            detailLabel.stringValue = "Type it on your keyboard, then press Return"
+        case .none: overlay(.none)
+        case .asleep: overlay(next, title: "Phone is asleep", detail: "Click to wake it")
+        case .paused: overlay(next, title: "Paused", detail: "You're using your phone. Click to continue here.")
+        case .passcode: overlay(next, title: "Enter your passcode", detail: "Type it on your keyboard, then press Return")
         case .hidden:
             let app = appNames?[hiddenPackage]
-            titleLabel.stringValue = app.map { "\($0) is hidden" } ?? "This app is hidden"
-            detailLabel.stringValue = "\(app ?? "It") doesn't allow mirroring. Open it on your phone instead."
+            overlay(next, title: app.map { "\($0) is hidden" } ?? "This app is hidden",
+                    detail: "\(app ?? "It") doesn't allow mirroring. Open it on your phone instead.")
             if appNames == nil { loadAppNames() }
         }
-        panel.ignoresMouseEvents = false // never let clicks through to a screen you can't see
         place()
     }
 
@@ -399,43 +355,12 @@ final class Companion: NSObject {
         prefs.set(new.map(String.init).joined(separator: " "), forKey: "window")
     }
 
-    // Moves the phone window along with the navigation bar. window.m does the moving, since it's scrcpy's window.
-    private func dragged(_ by: NSPoint?) {
-        guard let d = by else { drag = nil; return }
-        if drag == nil {
-            guard let f = phoneWindow()?.frame else { return }
-            drag = (f.origin, bar.frame.origin, panel.frame.origin)
-        }
-        guard let s = drag else { return }
-        let x = Int32((s.phone.x + d.x).rounded()), y = Int32((s.phone.y + d.y).rounded())
-        notify_set_state(moveToken, UInt64(UInt32(bitPattern: x)) << 32 | UInt64(UInt32(bitPattern: y)))
-        notify_post("local.myphone.move.\(pid)")
-        bar.setFrameOrigin(NSPoint(x: s.bar.x + d.x, y: s.bar.y + d.y))
-        panel.setFrameOrigin(NSPoint(x: s.panel.x + d.x, y: s.panel.y + d.y))
-    }
-
     private func place() {
-        // A drag whose end was missed (the bar was hidden or moved mid-drag) would otherwise stop the bar following for good.
-        if drag != nil, NSEvent.pressedMouseButtons & 1 == 0 { drag = nil }
-        if drag != nil { return }
-        guard let w = phoneWindow() else { setHover(false); panel.orderOut(nil); bar.orderOut(nil); return }
+        guard let w = phoneWindow() else { setHover(false); return }
         if w.frame != lastFrame { lastFrame = w.frame; movedAt = Date() }
         else if Date().timeIntervalSince(movedAt) > 0.5 { saveWindow() }
-        if blank == .none {
-            panel.orderOut(nil)
-        } else {
-            if panel.frame != w.frame { panel.setFrame(w.frame, display: true) }
-            panel.order(.above, relativeTo: w.number)
-        }
         checkHover(w.frame)
-        drops?.place(w.frame, above: blank == .none ? w.number : panel.windowNumber)
-        if prefs.bool(forKey: "hideNavBar") || (!hover && bar.alphaValue == 0) { bar.orderOut(nil); return }
-        // Below the window, or over its bottom edge if there's no room on screen.
-        var b = NSRect(x: w.frame.minX, y: w.frame.minY - NavBar.gap - NavBar.height, width: w.frame.width, height: NavBar.height)
-        let screen = NSScreen.screens.first { $0.frame.contains(NSPoint(x: w.frame.midX, y: w.frame.midY)) }
-        if let s = screen, b.minY < s.visibleFrame.minY { b.origin.y = w.frame.minY }
-        if bar.frame != b { bar.setFrame(b, display: true) }
-        bar.order(.above, relativeTo: blank == .none ? w.number : panel.windowNumber)
+        drops?.place(w.frame, above: w.number)
     }
 
     // The floating controls show while the phone is in focus, or the mouse is over it, the controls or the space between them.
@@ -465,12 +390,7 @@ final class Companion: NSObject {
         guard on != hover else { return }
         hover = on
         notify_set_state(hoverToken, on ? 1 : 0) // the traffic lights are drawn by window.m
-        notify_post("local.myphone.hover.\(pid)")
-        bar.ignoresMouseEvents = !on
-        NSAnimationContext.runAnimationGroup { c in
-            c.duration = on ? 0.15 : 0.3
-            bar.animator().alphaValue = on ? 1 : 0
-        }
+        notify_post("local.myphone.hover.\(pid)") // the traffic lights and navigation bar are drawn by window.m
     }
 
     // scrcpy lights the phone's screen again as it closes, unless the phone is already asleep.
@@ -592,15 +512,3 @@ final class Companion: NSObject {
     }
 }
 
-final class ClickView: NSView {
-    var onClick: (() -> Void)?
-    var onRightClick: (() -> Void)?
-    override func rightMouseDown(with event: NSEvent) { onRightClick?() }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    weak var button: NSButton?
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        if let b = button, !b.isHidden, b.bounds.contains(b.convert(point, from: superview)) { return b }
-        return frame.contains(point) ? self : nil
-    }
-    override func mouseDown(with event: NSEvent) { onClick?() }
-}
