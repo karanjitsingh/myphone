@@ -17,15 +17,19 @@ def pool(strings):
     return chunk(1, struct.pack('<IIIII', n, 0, 0, 28 + 4 * n, 0), struct.pack('<%dI' % n, *offs) + data)
 
 ANDROID = 'http://schemas.android.com/apk/res/android'
-IDS = {'theme': 0x01010000, 'label': 0x01010001, 'icon': 0x01010002, 'name': 0x01010003, 'exported': 0x01010010,
+IDS = {'theme': 0x01010000, 'permission': 0x01010006, 'label': 0x01010001, 'icon': 0x01010002, 'name': 0x01010003, 'exported': 0x01010010,
        'excludeFromRecents': 0x01010017, 'mimeType': 0x01010026, 'minSdkVersion': 0x0101020c, 'versionCode': 0x0101021b,
        'versionName': 0x0101021c, 'targetSdkVersion': 0x01010270, 'allowBackup': 0x01010280}
 class Ref(int): pass
 ICON, TRANSLUCENT = Ref(0x7f010000), Ref(0x01030010)
 
 def el(tag, attrs=None, *kids): return tag, attrs or {}, kids
-manifest = el('manifest', {'package': 'local.myphone.share', 'versionCode': 1, 'versionName': '1.0'},
+manifest = el('manifest', {'package': 'local.myphone.share', 'versionCode': 4, 'versionName': '4.0'},
     el('uses-sdk', {'minSdkVersion': 30, 'targetSdkVersion': 36}),
+    el('uses-permission', {'name': 'android.permission.RECEIVE_BOOT_COMPLETED'}),
+    el('uses-permission', {'name': 'android.permission.ACCESS_NETWORK_STATE'}),
+    el('uses-permission', {'name': 'android.permission.INTERNET'}),  # only to check the program on this phone is listening
+    el('uses-permission', {'name': 'android.permission.WRITE_SECURE_SETTINGS'}),  # granted by the Mac over adb
     el('application', {'label': 'My Phone', 'icon': ICON, 'allowBackup': False},
         el('activity', {'name': 'local.myphone.share.SendActivity', 'label': 'Send to Mac', 'theme': TRANSLUCENT,
                         'exported': True, 'excludeFromRecents': True},
@@ -33,7 +37,14 @@ manifest = el('manifest', {'package': 'local.myphone.share', 'versionCode': 1, '
                 el('action', {'name': 'android.intent.action.SEND'}),
                 el('action', {'name': 'android.intent.action.SEND_MULTIPLE'}),
                 el('category', {'name': 'android.intent.category.DEFAULT'}),
-                el('data', {'mimeType': '*/*'})))))
+                el('data', {'mimeType': '*/*'}))),
+        # Only the system, adb (which holds DUMP) and this app's own alarms can call it.
+        el('receiver', {'name': 'local.myphone.share.Restart', 'exported': True, 'permission': 'android.permission.DUMP'},
+            el('intent-filter', {},
+                el('action', {'name': 'android.intent.action.BOOT_COMPLETED'}),
+                el('action', {'name': 'android.intent.action.MY_PACKAGE_REPLACED'}),
+                el('action', {'name': 'local.myphone.share.CHECK'}),
+                el('action', {'name': 'local.myphone.share.TRUST'})))))
 
 def xml(root):
     names = sorted(IDS, key=IDS.get)  # names with ids come first, in the same order as the id list
