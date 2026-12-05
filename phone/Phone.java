@@ -24,10 +24,14 @@ class Phone {
         Object source = builder.getConstructor(int.class).newInstance(2000);
         builder.getMethod("setPackageName", String.class).invoke(source, "com.android.shell");
         set(c("android.app.ContextImpl"), context, "mAttributionSource", builder.getMethod("build").invoke(source));
+        // Some services expect an app to be running.
+        Object app = c("android.app.Application").getConstructor().newInstance();
+        set(c("android.content.ContextWrapper"), app, "mBase", context);
+        set(thread, current, "mInitialApplication", app);
         return context;
     }
 
-    private static void set(Class<?> type, Object on, String field, Object value) throws Exception {
+    static void set(Class<?> type, Object on, String field, Object value) throws Exception {
         Field f = type.getDeclaredField(field);
         f.setAccessible(true);
         f.set(on, value);

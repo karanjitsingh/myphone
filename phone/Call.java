@@ -43,6 +43,7 @@ public class Call {
     public static void main(String[] args) throws Exception {
         context = Phone.context();
         audio = Phone.c("android.content.Context").getMethod("getSystemService", String.class).invoke(context, "audio");
+        Phone.set(audio.getClass(), audio, "mApplicationContext", context); // changing the mode needs it
         new Thread(Call::commands).start();
         int quiet = 0;
         boolean seen = false;
