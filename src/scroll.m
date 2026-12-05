@@ -65,10 +65,10 @@ static void scroll(id self, SEL cmd, NSEvent *e) {
     if (e.phase & (NSEventPhaseEnded | NSEventPhaseCancelled)) lift();
 }
 
-// Backspace = Back, Space = Home, Shift on its own = Recent apps, unless the user is typing.
+// Esc = Back. Backspace = Back, Space = Home, Shift on its own = Recent apps, unless the user is typing.
 static int navToken = NOTIFY_TOKEN_INVALID;
 static double lastClick, lastTyped, shiftAt;
-static BOOL shiftAlone, backDown, spaceDown, freeze, windowUp;
+static BOOL shiftAlone, backDown, escDown, spaceDown, freeze, windowUp;
 
 static double now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9; }
 
@@ -193,7 +193,11 @@ static bool SDLCALL filter(void *data, SDL_Event *e) {
             return true;
         }
         shiftAlone = NO;
-        if (k == SDLK_BACKSPACE && !mods && (e->key.repeat ? backDown : navKeys())) {
+        if (k == SDLK_ESCAPE && !mods) { // scrcpy's Back shortcut is Left Alt + Backspace
+            escDown = YES;
+            e->key.key = SDLK_BACKSPACE;
+            e->key.mod = SDL_KMOD_LALT;
+        } else if (k == SDLK_BACKSPACE && !mods && (e->key.repeat ? backDown : navKeys())) {
             backDown = YES;
             e->key.mod = SDL_KMOD_LALT;
         } else if (k == SDLK_SPACE && !mods && (e->key.repeat ? spaceDown : navKeys())) {
@@ -205,7 +209,11 @@ static bool SDLCALL filter(void *data, SDL_Event *e) {
         }
     } else if (e->type == SDL_EVENT_KEY_UP) {
         SDL_Keycode k = e->key.key;
-        if (k == SDLK_BACKSPACE && backDown) {
+        if (k == SDLK_ESCAPE && escDown) {
+            escDown = NO;
+            e->key.key = SDLK_BACKSPACE;
+            e->key.mod = SDL_KMOD_LALT;
+        } else if (k == SDLK_BACKSPACE && backDown) {
             backDown = NO;
             e->key.mod = SDL_KMOD_LALT;
         } else if (k == SDLK_SPACE && spaceDown) {
@@ -243,6 +251,12 @@ __attribute__((constructor)) static void setup(void) {
         if (@available(macOS 14, *)) [NSApp activate]; // accepts the focus My Phone hands over
         else [NSApp activateIgnoringOtherApps:YES];
         for (NSWindow *w in NSApp.windows) if (w.isVisible && (w.styleMask & NSWindowStyleMaskTitled)) [w makeKeyAndOrderFront:nil];
+        // If the hand-over didn't happen, take it.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            if (NSApp.isActive) return;
+            [NSApp activateIgnoringOtherApps:YES];
+            for (NSWindow *w in NSApp.windows) if (w.isVisible && (w.styleMask & NSWindowStyleMaskTitled)) [w makeKeyAndOrderFront:nil];
+        });
     });
     notify_register_dispatch("local.myphone.screenon", &t, dispatch_get_main_queue(), ^(int x) {
         pushKeyMod(SDLK_O, true, SDL_KMOD_LALT | SDL_KMOD_LSHIFT); pushKeyMod(SDLK_O, false, SDL_KMOD_LALT | SDL_KMOD_LSHIFT);

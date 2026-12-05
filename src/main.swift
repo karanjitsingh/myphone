@@ -174,13 +174,16 @@ func openPhone() {
     if Setup.needed { Setup.shared.show(); return }
     if Trouble.shared.frozen != nil { Trouble.shared.retry(); return }
     if let p = mirror, p.isRunning {
-        // macOS lets an app come forward only when the active app hands over, so take the click's focus and pass it on.
-        NSApp.activate()
-        if let app = NSRunningApplication(processIdentifier: p.processIdentifier) {
-            NSApp.yieldActivation(to: app)
-            app.activate(from: .current, options: [])
+        // macOS lets an app come forward only when the active app hands over. A click in the menu doesn't make
+        // My Phone active, so take the focus outright, then pass it to the phone window.
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            if let app = NSRunningApplication(processIdentifier: p.processIdentifier) {
+                NSApp.yieldActivation(to: app)
+                app.activate(from: .current, options: [])
+            }
+            notify_post("local.myphone.focus")
         }
-        notify_post("local.myphone.focus")
         return
     }
     Trouble.shared.retry()
