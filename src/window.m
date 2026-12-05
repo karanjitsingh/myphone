@@ -399,38 +399,57 @@ static void showOverlay(NSWindow *w, NSDictionary *info) {
     overlay.hidden = NO;
 }
 
+
+
 // The phone's shape, tall side over short side, learned from the window scrcpy first opens.
 static CGFloat phoneRatio;
+static BOOL fitting, upright = YES; // which way the phone was last seen; a wide snapped space doesn't turn it
+static void keepMinimum(NSWindow *w);
 
 // When macOS snaps the window into half the screen, or a resize leaves it a shape the phone isn't, scrcpy shows the phone
 // small with black bars, and the window buttons and bar end up at the stretched window's edges. So shrink the window to
 // the phone's shape within that space, leaving room for the buttons above and the bar below. Turning the phone is fine:
 // that's the same shape on its side.
+
 static void fitPhone(NSWindow *w) {
-    if (w.inLiveResize || phoneRatio < 1) return;
-    NSRect f = w.frame;
+    if (fitting || w.inLiveResize || phoneRatio < 1 || !w.screen) return;
+    NSRect f = w.frame, v = w.screen.visibleFrame;
     if (f.size.width < 50 || f.size.height < 50) return;
-    BOOL upright = f.size.height >= f.size.width;
-    CGFloat want = upright ? phoneRatio : 1 / phoneRatio, have = f.size.height / f.size.width;
-    if (fabs(have / want - 1) < 0.03) return;
-    NSRect room = f;
-    NSRect v = w.screen ? w.screen.visibleFrame : f;
-    if (NSHeight(f) > NSHeight(v) * 0.85) { // filled the height, as a snapped window does: leave room for the controls
+    CGFloat have = f.size.height / f.size.width;
+    // The window already has the phone's shape, one way or the other (scrcpy resizes it when the phone turns).
+    if (fabs(have / phoneRatio - 1) < 0.03) { upright = YES; return; }
+    if (fabs(have * phoneRatio - 1) < 0.03) { upright = NO; return; }
+    CGFloat want = upright ? phoneRatio : 1 / phoneRatio;
+    NSRect room = NSIntersectionRect(f, v); // only the part that's on screen
+    if (NSHeight(room) > NSHeight(v) * 0.85) { // filled the height, as a snapped window does: leave room for the controls
         room.origin.y += barSpace;
         room.size.height -= barSpace + lightsHeight + lightsGap;
     }
-    CGFloat width = MIN(NSWidth(room), NSHeight(room) / want);
+    CGFloat width = MAX(MIN(NSWidth(room), NSHeight(room) / want), w.minSize.width);
     NSSize s = NSMakeSize(round(width), round(width * want));
     NSRect to = NSMakeRect(round(NSMidX(room) - s.width / 2), round(NSMaxY(room) - s.height), s.width, s.height);
+    // Never off screen.
+    to.origin.x = MIN(MAX(to.origin.x, NSMinX(v)), NSMaxX(v) - s.width);
+    to.origin.y = MIN(MAX(to.origin.y, NSMinY(v)), NSMaxY(v) - s.height);
+    fitting = YES;
     [w setFrame:to display:YES animate:NO];
+    fitting = NO;
+}
+
+// Waits until the window stops changing: macOS animates a snap through many sizes.
+static void fitPhoneSoon(NSWindow *w) {
+    static int round_;
+    int mine = ++round_;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (mine == round_) fitPhone(w);
+    });
 }
 
 // Can't be resized smaller than this across its narrow side, keeping the phone's shape (which turns with the phone).
 static void keepMinimum(NSWindow *w) {
     const CGFloat narrow = 240;
-    NSSize s = w.frame.size;
-    if (s.width < 50 || s.height < 50) return;
-    NSSize m = s.height >= s.width ? NSMakeSize(narrow, round(narrow * s.height / s.width)) : NSMakeSize(round(narrow * s.width / s.height), narrow);
+    if (phoneRatio < 1) return;
+    NSSize m = upright ? NSMakeSize(narrow, round(narrow * phoneRatio)) : NSMakeSize(round(narrow * phoneRatio), narrow);
     if (!NSEqualSizes(w.minSize, m)) w.minSize = m;
 }
 
@@ -493,10 +512,10 @@ void dressWindow(NSWindow *w) {
     for (NSNotificationName n in @[NSWindowDidMoveNotification, NSWindowDidResizeNotification])
         [NSNotificationCenter.defaultCenter addObserverForName:n object:w queue:nil usingBlock:^(NSNotification *x) {
             placeLights(); placeBar(); keepMinimum(w);
-            if (n == NSWindowDidResizeNotification) dispatch_async(dispatch_get_main_queue(), ^{ fitPhone(w); });
+            if (n == NSWindowDidResizeNotification && !fitting) fitPhoneSoon(w);
         }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidEndLiveResizeNotification object:w queue:nil
-                                                usingBlock:^(NSNotification *x) { fitPhone(w); }];
+                                                usingBlock:^(NSNotification *x) { fitPhoneSoon(w); }];
     NSSize first = w.frame.size;
     if (first.width > 50 && first.height > 50) phoneRatio = MAX(first.width, first.height) / MIN(first.width, first.height);
     keepMinimum(w);
