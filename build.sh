@@ -34,7 +34,7 @@ swiftc -O -target arm64-apple-macos14.0 src/*.swift -o "$APP/Contents/MacOS/MyPh
 if [ "${1:-}" = share ]; then
   mkdir "build/My Phone"
   ditto "$APP" "build/My Phone/My Phone.app"
-  cp README.md "build/My Phone/Read me first.txt"
+  grep -v "^!\[" README.md | cat -s > "build/My Phone/Read me first.txt" # without the pictures
   cp LICENSE "build/My Phone/License.txt"
   ditto -c -k --norsrc --keepParent "build/My Phone" "build/My Phone.zip"
   rm -r "build/My Phone"

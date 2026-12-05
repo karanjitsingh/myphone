@@ -2,6 +2,8 @@
 
 See and use your Android phone on your Mac.
 
+![The phone on the Mac, with the menu bar menu and the right-click menu](docs/phone.png)
+
 - Mirror and control the phone over Wi-Fi or USB, with sound
 - Get its notifications on the Mac, even with the phone window closed
 - Copy and paste text and images, and drop files onto the phone
@@ -33,6 +35,8 @@ It was built and tested with one phone, on macOS 26. Other phones and macOS vers
 ## First-time setup
 
 You need a USB cable for this part. The setup window shows one step at a time, checks it, and moves on by itself:
+
+![Three of the setup steps](docs/setup.png)
 
 1. **Plug in your phone.**
 2. **Turn on developer options.** In the phone's Settings, open **About phone** (on Samsung, then **Software information**) and tap **Build number** 7 times.
