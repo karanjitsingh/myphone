@@ -399,6 +399,32 @@ static void showOverlay(NSWindow *w, NSDictionary *info) {
     overlay.hidden = NO;
 }
 
+// The phone's shape, tall side over short side, learned from the window scrcpy first opens.
+static CGFloat phoneRatio;
+
+// When macOS snaps the window into half the screen, or a resize leaves it a shape the phone isn't, scrcpy shows the phone
+// small with black bars, and the window buttons and bar end up at the stretched window's edges. So shrink the window to
+// the phone's shape within that space, leaving room for the buttons above and the bar below. Turning the phone is fine:
+// that's the same shape on its side.
+static void fitPhone(NSWindow *w) {
+    if (w.inLiveResize || phoneRatio < 1) return;
+    NSRect f = w.frame;
+    if (f.size.width < 50 || f.size.height < 50) return;
+    BOOL upright = f.size.height >= f.size.width;
+    CGFloat want = upright ? phoneRatio : 1 / phoneRatio, have = f.size.height / f.size.width;
+    if (fabs(have / want - 1) < 0.03) return;
+    NSRect room = f;
+    NSRect v = w.screen ? w.screen.visibleFrame : f;
+    if (NSHeight(f) > NSHeight(v) * 0.85) { // filled the height, as a snapped window does: leave room for the controls
+        room.origin.y += barSpace;
+        room.size.height -= barSpace + lightsHeight + lightsGap;
+    }
+    CGFloat width = MIN(NSWidth(room), NSHeight(room) / want);
+    NSSize s = NSMakeSize(round(width), round(width * want));
+    NSRect to = NSMakeRect(round(NSMidX(room) - s.width / 2), round(NSMaxY(room) - s.height), s.width, s.height);
+    [w setFrame:to display:YES animate:NO];
+}
+
 // Can't be resized smaller than this across its narrow side, keeping the phone's shape (which turns with the phone).
 static void keepMinimum(NSWindow *w) {
     const CGFloat narrow = 240;
@@ -465,7 +491,14 @@ void dressWindow(NSWindow *w) {
     barView.phone = w;
     bar = floatingPanel(NSMakeRect(0, 0, 300, barHeight), barCorner, barView);
     for (NSNotificationName n in @[NSWindowDidMoveNotification, NSWindowDidResizeNotification])
-        [NSNotificationCenter.defaultCenter addObserverForName:n object:w queue:nil usingBlock:^(NSNotification *x) { placeLights(); placeBar(); keepMinimum(w); }];
+        [NSNotificationCenter.defaultCenter addObserverForName:n object:w queue:nil usingBlock:^(NSNotification *x) {
+            placeLights(); placeBar(); keepMinimum(w);
+            if (n == NSWindowDidResizeNotification) dispatch_async(dispatch_get_main_queue(), ^{ fitPhone(w); });
+        }];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidEndLiveResizeNotification object:w queue:nil
+                                                usingBlock:^(NSNotification *x) { fitPhone(w); }];
+    NSSize first = w.frame.size;
+    if (first.width > 50 && first.height > 50) phoneRatio = MAX(first.width, first.height) / MIN(first.width, first.height);
     keepMinimum(w);
     // My Phone says when the mouse is over the phone or its controls.
     char name[64];
