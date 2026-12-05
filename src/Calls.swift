@@ -103,6 +103,12 @@ final class Calls {
         model.onHide = { [weak self] in self?.hidden = true; self?.panel?.orderOut(nil) }
     }
 
+    func unhide() {
+        guard hidden, helper != nil else { return }
+        hidden = false
+        show()
+    }
+
     func changeDevices() { audio?.reopen() }
 
     static func askForMicrophone() { AVCaptureDevice.requestAccess(for: .audio) { _ in } }

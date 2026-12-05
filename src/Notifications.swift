@@ -37,6 +37,7 @@ final class PhoneNotifications: NSObject, UNUserNotificationCenterDelegate {
     private let work = DispatchQueue(label: "notifications")
     private var generation = 0
     private var stream: Process?
+    private var serial: String? // while listening
     private var pending = Set<String>()
     private var shown: [String: String] = [:] // key -> last text, to skip repeats
     private let ignored: Set<String> = ["android", "com.android.systemui"]
@@ -85,6 +86,8 @@ final class PhoneNotifications: NSObject, UNUserNotificationCenterDelegate {
         stream = p
         logger.notice("listening for notifications")
         Inbox.collect(serial) // anything shared while the Mac was away
+        self.serial = serial
+        findCall()
         var buffer = Data()
         while true {
             let d = pipe.fileHandleForReading.availableData
@@ -97,7 +100,25 @@ final class PhoneNotifications: NSObject, UNUserNotificationCenterDelegate {
             }
         }
         p.waitUntilExit()
+        self.serial = nil
         logger.notice("notification stream ended")
+    }
+
+    // Picks up a call that was already going.
+    func findCall() {
+        guard UserDefaults.standard.bool(forKey: "calls"), let serial = serial else { return }
+        work.async { [self] in
+            let p = makeProcess("adb", ["-s", serial, "shell",
+                "dumpsys telephony.registry | grep -qE '^ *mCallState=[12]' && dumpsys notification --noredact"])
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            guard (try? p.run()) != nil else { return }
+            limit(p, 10)
+            let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            guard !text.isEmpty else { return } // no call
+            let call = text.components(separatedBy: "NotificationRecord(").dropFirst().first { $0.contains("category=call") }
+            Calls.shared.begin(serial, name: call.flatMap { extra("title", $0) } ?? "", rings: false)
+        }
     }
 
     private func event(_ line: String, _ serial: String) {

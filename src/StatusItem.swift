@@ -106,7 +106,7 @@ final class StatusItem: NSObject {
             let on = !UserDefaults.standard.bool(forKey: "calls")
             UserDefaults.standard.set(on, forKey: "calls")
             self?.model.calls = on
-            if on { Calls.askForMicrophone() }
+            if on { Calls.askForMicrophone(); PhoneNotifications.shared.findCall() }
             DispatchQueue.main.async { self?.panel.fit() }
         }
         model.onSound = { [weak self] in
@@ -119,6 +119,7 @@ final class StatusItem: NSObject {
 
     @objc private func clicked() {
         if panel.justClosed { return } // this click closed it
+        Calls.shared.unhide()
         model.open = mirror?.isRunning == true && Trouble.shared.frozen == nil
         model.notify = UserDefaults.standard.bool(forKey: "notify")
         model.calls = UserDefaults.standard.bool(forKey: "calls")
