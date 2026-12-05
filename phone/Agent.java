@@ -32,6 +32,12 @@ public class Agent {
         SSLContext tls = tls();
         final ServerSocket server = new ServerSocket(a.length > 3 ? Integer.parseInt(a[3]) : 0);
         log("listening on " + server.getLocalPort());
+        // Tells the Send to Mac app it's running, so the app doesn't turn wireless debugging on after a restart for nothing.
+        try {
+            File note = new File("/sdcard/Android/data/local.myphone.share/files");
+            note.mkdirs();
+            try (FileOutputStream o = new FileOutputStream(new File(note, "agent.port"))) { o.write(String.valueOf(server.getLocalPort()).getBytes()); }
+        } catch (Exception e) { log("can't leave a note for the app: " + cause(e)); }
         Thread accept = new Thread(() -> {
             while (true) {
                 try {

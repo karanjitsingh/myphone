@@ -56,7 +56,8 @@ struct SetupView: View {
                     : "Your phone won't ask whether to trust the network. You'll only need the cable again after your phone restarts.",
                 waiting: model.working ? "Connecting…" : nil, next: model.working ? nil : model.failed ? "Try again" : "Connect", skip: "Use the cable")
         case .share: return Page(icon: "square.and.arrow.up.fill", title: "Add Send to Mac",
-            lines: ["This puts a small app on your phone, so you can send photos, files and links to this Mac from any Share menu."],
+            lines: ["This puts a small app on your phone, so you can send photos, files and links to this Mac from any Share menu.",
+                    "It also lets your Mac reconnect by itself after your phone restarts, on Wi-Fi networks you've used it on."],
             hint: model.failed ? "That didn't work. Check your phone for a message, then try again." : "",
             waiting: model.working ? "Installing…" : nil, next: model.working ? nil : "Install", skip: model.working ? nil : "Not now")
         case .done: return Page(icon: "checkmark.seal.fill", title: "You're all set",
@@ -297,6 +298,7 @@ final class Setup: NSObject, NSWindowDelegate {
         DispatchQueue.global().async { [self] in
             let s = usb ? p : lines(["devices"]).first { $0.count >= 2 && $0[1] == "device" && belongs($0[0], to: p) }?[0] ?? p
             let ok = lines(["-s", s, "install", "-r", apk], timeout: 90).contains { $0.first == "Success" }
+            if ok { PhoneLink.prepareApp(s) }
             main { self.model.working = false; self.model.failed = !ok } // the next check moves on
         }
     }

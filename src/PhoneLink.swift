@@ -8,7 +8,7 @@ import Security
 // each side checking the other's certificate. adb then sees an ordinary phone, so nothing else changes.
 enum PhoneLink {
     static let serial = "127.0.0.1:47101"
-    static let version = "1" // change when Agent.java changes, so phones get the new one
+    static let version = "2" // change when Agent.java changes, so phones get the new one
     static let remote = "/data/local/tmp/myphone" // only the shell user can read it
     private static let port: UInt16 = 47101
     private static let queue = DispatchQueue(label: "link")
@@ -16,7 +16,6 @@ enum PhoneLink {
         .appendingPathComponent("local.myphone/link")
     private static var listener: NWListener?
     private static var cachedIdentity: SecIdentity?
-    private static var started = Set<String>() // serials the program was checked on this run
 
     static func isLink(_ serial: String) -> Bool { serial == PhoneLink.serial }
     static var phone: String? { UserDefaults.standard.string(forKey: "linkPhone") } // the phone the program runs on
@@ -27,10 +26,9 @@ enum PhoneLink {
 
     // Starts the program on a phone reached some other way (usually the cable), unless it's already running.
     static func start(_ serial: String) {
-        guard !isLink(serial), !started.contains(serial), keys(), let jar = Bundle.main.path(forResource: "phone", ofType: "jar") else { return }
-        started.insert(serial)
+        guard !isLink(serial), keys(), let jar = Bundle.main.path(forResource: "phone", ofType: "jar") else { return }
         let id = phoneID(serial)
-        guard !id.isEmpty else { started.remove(serial); return }
+        guard !id.isEmpty else { return }
         let running = lines(["-s", serial, "shell", "ps -Ao ARGS | grep -c '[a]pp_process / Agent \(remote) \(name) \(version)$'"]).first?.first == "1"
         if !running {
             quiet(["-s", serial, "shell", "pkill -f '[a]pp_process / Agent'; mkdir -p \(remote); chmod 700 \(remote)"])
@@ -39,7 +37,21 @@ enum PhoneLink {
             logger.notice("link: started on the phone")
         }
         UserDefaults.standard.set(id, forKey: "linkPhone")
-        if keep { connect() }
+        prepareApp(serial)
+        // Started over wireless debugging after the phone restarted: move to the link, which also turns that off.
+        if keep || isWifi(serial) { connect() }
+    }
+
+    // The Send to Mac app starts wireless debugging after the phone restarts, so the program can be started again.
+    // Keeps it up to date and lets it change that one setting.
+    static let appVersion = 4
+
+    static func prepareApp(_ serial: String) {
+        guard let apk = Bundle.main.path(forResource: "share", ofType: "apk") else { return }
+        let v = lines(["-s", serial, "shell", "dumpsys package local.myphone.share | grep -m1 -o 'versionCode=[0-9]*'"]).first?.first ?? ""
+        guard let installed = Int(v.replacingOccurrences(of: "versionCode=", with: "")) else { return } // not installed: the user chose not to
+        if installed < appVersion { quiet(["-s", serial, "install", "-r", apk], timeout: 90) }
+        quiet(["-s", serial, "shell", "pm grant local.myphone.share android.permission.WRITE_SECURE_SETTINGS"])
     }
 
     // MARK: Connecting
@@ -48,16 +60,16 @@ enum PhoneLink {
     static func connect() {
         guard phone != nil, keys() else { return }
         queue.sync { listen() }
-        if lines(["connect", serial], timeout: 12).joined().joined().contains("connected to") { stopWirelessDebugging() }
+        guard lines(["connect", serial], timeout: 12).joined().joined().contains("connected to") else { return }
+        // This Wi-Fi is one the phone may turn wireless debugging on for after a restart.
+        quiet(["-s", serial, "shell", "am broadcast -f 0x20 -n local.myphone.share/.Restart -a local.myphone.share.TRUST"])
+        stopWirelessDebugging()
     }
 
     // Once the link works, wireless debugging isn't needed, and leaving it on makes Android ask about every new network.
-    // Only once, so it can still be turned on by hand.
     private static func stopWirelessDebugging() {
-        guard !UserDefaults.standard.bool(forKey: "linkTurnedOffWireless"),
-              lines(["-s", serial, "shell", "settings get global adb_wifi_enabled"]).first?.first == "1" else { return }
+        guard lines(["-s", serial, "shell", "settings get global adb_wifi_enabled"]).first?.first == "1" else { return }
         quiet(["-s", serial, "shell", "settings put global adb_wifi_enabled 0"])
-        UserDefaults.standard.set(true, forKey: "linkTurnedOffWireless")
         logger.notice("link: turned off wireless debugging")
     }
 
