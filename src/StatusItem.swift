@@ -5,7 +5,7 @@ final class StatusModel: ObservableObject {
     @Published var open = false
     @Published var notify = true
     @Published var calls = false
-    var onRetry = {}, onOpen = {}, onNotify = {}, onCalls = {}, onQuit = {}
+    var onRetry = {}, onOpen = {}, onNotify = {}, onCalls = {}, onSound = {}, onQuit = {}
 }
 
 struct StatusView: View {
@@ -31,6 +31,7 @@ struct StatusView: View {
             }
             Row(icon: "bell.fill", title: "Notifications", on: model.notify, color: .pink, action: model.onNotify)
             Row(icon: "phone.fill", title: "Calls on this Mac", on: model.calls, color: .green, action: model.onCalls)
+            if model.calls { Row(icon: "mic.fill", title: "Microphone and speaker", on: nil, color: .orange, action: model.onSound) }
             Row(icon: "power", title: "Quit", on: nil, color: .gray, action: model.onQuit)
         }
         .padding(12)
@@ -79,7 +80,9 @@ final class StatusItem: NSObject {
             UserDefaults.standard.set(on, forKey: "calls")
             self?.model.calls = on
             if on { Calls.askForMicrophone() }
+            DispatchQueue.main.async { self?.panel.fit() }
         }
+        model.onSound = { [weak self] in self?.panel.close(); SoundMenu.shared.open() }
         model.onQuit = { NSApp.terminate(nil) }
     }
 

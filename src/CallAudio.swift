@@ -1,4 +1,6 @@
 import AVFoundation
+import AudioToolbox
+import CoreAudio
 
 // Sound passed between threads. Starts after a little has arrived, and skips ahead if it falls behind.
 final class SoundQueue {
@@ -40,89 +42,38 @@ final class SoundQueue {
     }
 }
 
-// Turns the microphone's sound into what the phone takes: 16 kHz, 16-bit, mono, 20 ms at a time.
-final class Packer {
-    static let rate = 16000.0, frame = 320
-    private let converter: AVAudioConverter
-    private let from: AVAudioFormat, to: AVAudioFormat
-    private var left: [Int16] = []
-
-    init?(rate: Double) {
-        guard let f = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
-              let t = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Packer.rate, channels: 1, interleaved: true),
-              let c = AVAudioConverter(from: f, to: t) else { return nil }
-        from = f; to = t; converter = c
-    }
-
-    func pack(_ input: [Float]) -> [Data] {
-        guard !input.isEmpty, let b = AVAudioPCMBuffer(pcmFormat: from, frameCapacity: AVAudioFrameCount(input.count)),
-              let o = AVAudioPCMBuffer(pcmFormat: to, frameCapacity: AVAudioFrameCount(Double(input.count) * to.sampleRate / from.sampleRate) + 64)
-        else { return [] }
-        b.frameLength = AVAudioFrameCount(input.count)
-        input.withUnsafeBufferPointer { b.floatChannelData![0].update(from: $0.baseAddress!, count: input.count) }
-        var given = false
-        var error: NSError?
-        converter.convert(to: o, error: &error) { _, status in
-            if given { status.pointee = .noDataNow; return nil }
-            given = true
-            status.pointee = .haveData
-            return b
-        }
-        left += UnsafeBufferPointer(start: o.int16ChannelData![0], count: Int(o.frameLength))
-        var packets: [Data] = []
-        while left.count >= Packer.frame {
-            packets.append(left[0..<Packer.frame].withUnsafeBytes { Data($0) })
-            left.removeFirst(Packer.frame)
-        }
-        return packets
-    }
+struct SoundError: LocalizedError {
+    let step: String, code: OSStatus
+    var errorDescription: String? { "\(step): \(code)" }
 }
 
 // The Mac's microphone and speakers during a call, with echo cancellation so callers don't hear themselves.
+// Sound both ways is what the phone takes: 16 kHz, mono, sent 20 ms at a time.
 final class CallAudio {
     var muted = false
-    private let engine = AVAudioEngine()
+    private(set) var heard = 0 // samples from the microphone
+    private var unit: AudioUnit?
     private let caller = SoundQueue(start: 960, most: 4000) // 60 ms, 250 ms
-    private let mic = SoundQueue(start: 1, most: 48000)
-    private var packer: Packer?
+    private let mic = SoundQueue(start: 1, most: 16000)
+    private var scratch = [Float](repeating: 0, count: 8192)
+    private var left: [Int16] = []
     private var timer: DispatchSourceTimer?
     private let work = DispatchQueue(label: "call audio", qos: .userInteractive)
     private let send: (Data) -> Void
-    private var observer: NSObjectProtocol?
+    private var listener: AudioObjectPropertyListenerBlock?
+    private static let watched = [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice]
 
     init(send: @escaping (Data) -> Void) { self.send = send }
 
     func start() throws {
-        let input = engine.inputNode
-        try input.setVoiceProcessingEnabled(true)
-        guard let voice = AVAudioFormat(standardFormatWithSampleRate: Packer.rate, channels: 1) else { return }
-        let queue = caller, mic = self.mic
-        let speaker = AVAudioSourceNode(format: voice) { silent, _, frames, list in
-            let b = UnsafeMutableAudioBufferListPointer(list)
-            guard let p = b[0].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
-            let n = queue.read(UnsafeMutableBufferPointer(start: p, count: Int(frames)))
-            silent.pointee = ObjCBool(n == 0)
-            return noErr
-        }
-        engine.attach(speaker)
-        engine.connect(speaker, to: engine.mainMixerNode, format: voice)
-        let format = input.outputFormat(forBus: 0)
-        packer = Packer(rate: format.sampleRate)
-        let sink = AVAudioSinkNode { _, frames, list in
-            // The first channel is the cleaned-up voice.
-            let b = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list))
-            if let p = b[0].mData?.assumingMemoryBound(to: Float.self) { mic.write(UnsafeBufferPointer(start: p, count: Int(frames))) }
-            return noErr
-        }
-        engine.attach(sink)
-        engine.connect(input, to: sink, format: format)
-        engine.prepare()
-        try engine.start()
+        try open()
         // Headphones connected or removed mid-call.
-        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            guard let self = self, !self.engine.isRunning else { return }
-            do { try self.engine.start() } catch { logger.notice("call sound stopped: \(error.localizedDescription, privacy: .public)") }
+        let l: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.reopen() }
+        for w in CallAudio.watched {
+            var at = AudioObjectPropertyAddress(mSelector: w, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &at, .main, l)
         }
+        listener = l
         let t = DispatchSource.makeTimerSource(queue: work)
         t.schedule(deadline: .now(), repeating: .milliseconds(10), leeway: .milliseconds(1))
         t.setEventHandler { [weak self] in self?.sendMic() }
@@ -130,11 +81,81 @@ final class CallAudio {
         timer = t
     }
 
+    // Moves to the microphone and speakers now chosen.
+    func reopen() {
+        guard timer != nil else { return }
+        close()
+        do { try open() } catch { logger.notice("call sound stopped: \(error.localizedDescription, privacy: .public)") }
+    }
+
+    private func open() throws {
+        var kind = AudioComponentDescription(componentType: kAudioUnitType_Output, componentSubType: kAudioUnitSubType_VoiceProcessingIO,
+                                             componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)
+        var made: AudioUnit?
+        guard let c = AudioComponentFindNext(nil, &kind), AudioComponentInstanceNew(c, &made) == noErr, let u = made else {
+            throw SoundError(step: "create", code: -1)
+        }
+        func set<T>(_ step: String, _ id: AudioUnitPropertyID, _ scope: AudioUnitScope, _ element: AudioUnitElement, _ value: T) throws {
+            let r = withUnsafeBytes(of: value) { AudioUnitSetProperty(u, id, scope, element, $0.baseAddress, UInt32($0.count)) }
+            if r != noErr { throw SoundError(step: step, code: r) }
+        }
+        do {
+            // Element 1 is the microphone, 0 the speakers.
+            if let d = SoundDevice.current(input: true) { try set("microphone", kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 1, d.id) }
+            if let d = SoundDevice.current(input: false) { try set("speakers", kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, d.id) }
+            let voice = AudioStreamBasicDescription(mSampleRate: 16000, mFormatID: kAudioFormatLinearPCM,
+                                                    mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved,
+                                                    mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4,
+                                                    mChannelsPerFrame: 1, mBitsPerChannel: 32, mReserved: 0)
+            try set("microphone format", kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, voice)
+            try set("speaker format", kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, voice)
+            let me = Unmanaged.passUnretained(self).toOpaque()
+            try set("microphone callback", kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 0, AURenderCallbackStruct(inputProc: { me, flags, time, _, frames, _ in
+                Unmanaged<CallAudio>.fromOpaque(me).takeUnretainedValue().record(flags, time, frames)
+            }, inputProcRefCon: me))
+            try set("speaker callback", kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, AURenderCallbackStruct(inputProc: { me, flags, _, _, frames, list in
+                guard let p = list?.pointee.mBuffers.mData?.assumingMemoryBound(to: Float.self) else { return noErr }
+                let n = Unmanaged<CallAudio>.fromOpaque(me).takeUnretainedValue().caller.read(UnsafeMutableBufferPointer(start: p, count: Int(frames)))
+                if n == 0 { flags.pointee.insert(.unitRenderAction_OutputIsSilence) }
+                return noErr
+            }, inputProcRefCon: me))
+            // This can fail for a moment while macOS sets the devices up.
+            var r: OSStatus = noErr
+            for attempt in 0..<5 {
+                if attempt > 0 { Thread.sleep(forTimeInterval: 0.1) }
+                r = AudioUnitInitialize(u)
+                if r == noErr { break }
+            }
+            if r != noErr { throw SoundError(step: "prepare", code: r) }
+            unit = u
+            r = AudioOutputUnitStart(u)
+            if r != noErr { unit = nil; AudioUnitUninitialize(u); throw SoundError(step: "start", code: r) }
+        } catch {
+            AudioComponentInstanceDispose(u)
+            throw error
+        }
+    }
+
+    private func record(_ flags: UnsafeMutablePointer<AudioUnitRenderActionFlags>, _ time: UnsafePointer<AudioTimeStamp>, _ frames: UInt32) -> OSStatus {
+        guard let u = unit, Int(frames) <= scratch.count else { return noErr }
+        return scratch.withUnsafeMutableBufferPointer { b in
+            var list = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 1, mDataByteSize: frames * 4, mData: b.baseAddress))
+            let r = AudioUnitRender(u, flags, time, 1, frames, &list)
+            if r == noErr { mic.write(UnsafeBufferPointer(start: b.baseAddress, count: Int(frames))) }
+            return r
+        }
+    }
+
     private func sendMic() {
-        var b = [Float](repeating: 0, count: 4800)
+        var b = [Float](repeating: 0, count: 1600)
         let n = b.withUnsafeMutableBufferPointer { mic.read($0) }
         guard n > 0 else { return }
-        for p in packer?.pack(Array(b[0..<n])) ?? [] { send(muted ? Data(count: p.count) : p) }
+        heard += n
+        left += b[0..<n].map { Int16(max(-1, min(1, $0)) * 32767) }
+        while left.count >= 320 {
+            send(muted ? Data(count: 640) : left[0..<320].withUnsafeBytes { Data($0) })
+            left.removeFirst(320)
+        }
     }
 
     func play(_ d: Data) {
@@ -142,9 +163,35 @@ final class CallAudio {
         f.withUnsafeBufferPointer { caller.write($0) }
     }
 
+    private func close() {
+        guard let u = unit else { return }
+        AudioOutputUnitStop(u)
+        AudioUnitUninitialize(u)
+        unit = nil
+        AudioComponentInstanceDispose(u)
+    }
+
     func stop() {
         timer?.cancel()
-        if let o = observer { NotificationCenter.default.removeObserver(o) }
-        engine.stop()
+        timer = nil
+        if let l = listener {
+            for w in CallAudio.watched {
+                var at = AudioObjectPropertyAddress(mSelector: w, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+                AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &at, .main, l)
+            }
+            listener = nil
+        }
+        close()
+    }
+
+    // For --test-sound: uses the microphone for a second, plays nothing and keeps nothing.
+    static func test() {
+        let a = CallAudio { _ in }
+        do {
+            try a.start()
+            Thread.sleep(forTimeInterval: 1)
+            logger.notice("sound test: ok, \(a.heard) samples from the microphone, allowed \(AVCaptureDevice.authorizationStatus(for: .audio) == .authorized)")
+        } catch { logger.notice("sound test: \(error.localizedDescription, privacy: .public)") }
+        a.stop()
     }
 }

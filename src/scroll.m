@@ -93,9 +93,44 @@ static void pushKeyMod(SDL_Keycode key, bool isDown, SDL_Keymod mod) {
 // Left Alt is scrcpy's shortcut modifier.
 static void pushKey(SDL_Keycode key, bool isDown) { pushKeyMod(key, isDown, SDL_KMOD_LALT); }
 
+static BOOL closing, closed;
+
+static void finishClosing(void) {
+    if (closed) return;
+    closed = YES;
+    bool (*push)(SDL_Event *) = (bool (*)(SDL_Event *))dlsym(RTLD_DEFAULT, "SDL_PushEvent");
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_EVENT_QUIT;
+    if (push) push(&e);
+}
+
+// Hides the window right away, but lets My Phone lock the phone before scrcpy ends. See windowClosed in Companion.swift.
+static BOOL waitToClose(void) {
+    if (closed) return NO;
+    if (closing) return YES;
+    char name[64];
+    int t;
+    uint64_t wait = 0;
+    snprintf(name, sizeof name, "local.myphone.close.%d", getpid());
+    if (notify_register_check(name, &t) == NOTIFY_STATUS_OK) { notify_get_state(t, &wait); notify_cancel(t); }
+    if (wait != 1) return NO;
+    closing = YES;
+    snprintf(name, sizeof name, "local.myphone.closed.%d", getpid());
+    notify_register_dispatch(name, &t, dispatch_get_main_queue(), ^(int x) { finishClosing(); });
+    dispatch_async(dispatch_get_main_queue(), ^{ for (NSWindow *w in NSApp.windows) [w orderOut:nil]; });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ finishClosing(); });
+    snprintf(name, sizeof name, "local.myphone.closing.%d", getpid());
+    notify_post(name);
+    return YES;
+}
+
 static bool SDLCALL filter(void *data, SDL_Event *e) {
     // Closing the window also ends the connection; that isn't a drop.
-    if (e->type == SDL_EVENT_QUIT || e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) freeze = NO;
+    if (e->type == SDL_EVENT_QUIT || e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+        freeze = NO;
+        if (waitToClose()) return false;
+    }
     // When the connection drops, keep the last picture on screen and let My Phone take over.
     // Event numbers from scrcpy 5.0.1: disconnected, demuxer error, controller error.
     if (freeze && e->type >= SDL_EVENT_USER) {

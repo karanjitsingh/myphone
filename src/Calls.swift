@@ -9,7 +9,7 @@ final class CallModel: ObservableObject {
     @Published var muted = false
     @Published var since: Date?
     @Published var problem: String?
-    var onAnswer = {}, onEnd = {}, onMute = {}, onMove = {}, onHide = {}
+    var onAnswer = {}, onEnd = {}, onMute = {}, onDevices = {}, onMove = {}, onHide = {}
 }
 
 struct CallView: View {
@@ -33,6 +33,10 @@ struct CallView: View {
                 round("phone.down.fill", .red, "Hang up", model.onEnd)
             case .talking:
                 round(model.muted ? "mic.slash.fill" : "mic.fill", model.muted ? .orange : Color.white.opacity(0.2), model.muted ? "Unmute" : "Mute", model.onMute)
+                Button(action: model.onDevices) {
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).frame(width: 18, height: 36).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("Microphone and speaker").accessibilityLabel("Microphone and speaker").padding(.leading, -8)
                 round("iphone", Color.white.opacity(0.2), "Move to phone", model.onMove)
                 round("phone.down.fill", .red, "Hang up", model.onEnd)
             case .onPhone:
@@ -42,7 +46,7 @@ struct CallView: View {
         }
         .foregroundColor(.white)
         .padding(.horizontal, 14)
-        .frame(width: 360, height: 72)
+        .frame(width: 380, height: 72)
     }
 
     @ViewBuilder private var detail: some View {
@@ -94,9 +98,12 @@ final class Calls {
             self.model.muted.toggle()
             self.audio?.muted = self.model.muted
         }
+        model.onDevices = { SoundMenu.shared.open() }
         model.onMove = { [weak self] in self?.moveToPhone(nil) }
         model.onHide = { [weak self] in self?.hidden = true; self?.panel?.orderOut(nil) }
     }
+
+    func changeDevices() { audio?.reopen() }
 
     static func askForMicrophone() { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
 
@@ -247,7 +254,7 @@ final class Calls {
     }
 
     private func makePanel() -> NSPanel {
-        let r = NSRect(x: 0, y: 0, width: 360, height: 72)
+        let r = NSRect(x: 0, y: 0, width: 380, height: 72)
         let p = NSPanel(contentRect: r, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false
         p.backgroundColor = .clear

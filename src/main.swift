@@ -257,7 +257,7 @@ func start(_ resume: Resume? = nil) {
             watcher = nil
             // 2 means the phone disconnected; 1 can too, if it had been working.
             let tries = ranFor > 5 ? 0 : (resume?.tries ?? 0) + 1
-            if status == 2 || (status == 1 && ranFor > 5) || (resume != nil && status == 1 && tries <= 3) {
+            if companion?.closing != true, status == 2 || (status == 1 && ranFor > 5) || (resume != nil && status == 1 && tries <= 3) {
                 if bridge == nil { showBridge(.searching) }
                 next = Resume(phone: phone, paused: companion?.paused ?? false, frontmost: wasFront, previousApp: previousApp,
                               tries: tries, old: ranFor > 5 ? nil : resume?.old)
@@ -298,6 +298,7 @@ class Delegate: NSObject, NSApplicationDelegate {
             }
         }
         if !CommandLine.arguments.contains("--background") { openPhone() }
+        if UserDefaults.standard.bool(forKey: "calls") { Calls.askForMicrophone() } // macOS can forget after an update
         PhoneNotifications.shared.start() // also listens for Send to Mac
     }
     private var status: StatusItem?
@@ -305,6 +306,11 @@ class Delegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows f: Bool) -> Bool {
         openPhone()
         return false
+    }
+    func applicationShouldTerminate(_ a: NSApplication) -> NSApplication.TerminateReply {
+        guard let c = companion, c.locksOnClose, mirror?.isRunning == true else { return .terminateNow }
+        c.lockFirst { NSApp.reply(toApplicationShouldTerminate: true) }
+        return .terminateLater
     }
     func applicationWillTerminate(_ n: Notification) {
         PhoneNotifications.shared.stop()
@@ -315,6 +321,7 @@ class Delegate: NSObject, NSApplicationDelegate {
     }
 }
 
+if CommandLine.arguments.contains("--test-sound") { CallAudio.test(); exit(0) }
 UserDefaults.standard.register(defaults: ["screenOff": true, "notify": true])
 let delegate = Delegate()
 NSApplication.shared.delegate = delegate

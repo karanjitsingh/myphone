@@ -28,6 +28,10 @@ final class Companion: NSObject {
     private var hover = false
     private var moveToken: Int32 = 0
     private var keyboardToken: Int32 = 0
+    private var closeToken: Int32 = 0, closingToken: Int32 = 0
+    private(set) var closing = false // the window is closed; the phone is locking first
+    private var locked = false
+    var locksOnClose: Bool { !viewOnly && !paused && !locked && prefs.bool(forKey: "screenOff") }
     private var drops: Drops?
     private var clipboard: Clipboard?
     private var drag: (phone: NSPoint, bar: NSPoint, panel: NSPoint)? // where things were when a drag began
@@ -53,7 +57,9 @@ final class Companion: NSObject {
     settings put secure lock_screen_lock_after_timeout 0
     awake || locked || { input keyevent KEYCODE_WAKEUP; sleep 0.5; }
     awake && input keyevent KEYCODE_POWER
-    sleep 1
+    sleep 0.3
+    echo off
+    sleep 0.7
     case "$old" in ''|null) settings delete secure lock_screen_lock_after_timeout >/dev/null;; *) settings put secure lock_screen_lock_after_timeout "$old";; esac
     """#
 
@@ -135,6 +141,9 @@ final class Companion: NSObject {
         notify_register_check("local.myphone.hover.\(pid)", &hoverToken)
         notify_register_check("local.myphone.move.\(pid)", &moveToken)
         notify_register_check("local.myphone.keyboard.\(pid)", &keyboardToken)
+        notify_register_check("local.myphone.close.\(pid)", &closeToken)
+        notify_set_state(closeToken, viewOnly ? 0 : 1)
+        notify_register_dispatch("local.myphone.closing.\(pid)", &closingToken, .main) { [weak self] _ in self?.windowClosed() }
         notify_register_dispatch("local.myphone.menu", &menuToken, .main) { [weak self] _ in self?.openMenu() }
         buildMenu()
         applyAwake()
@@ -171,8 +180,11 @@ final class Companion: NSObject {
         stopSwipes()
         menu.close()
         saveWindow()
-        // Lock the phone, after scrcpy has finished restoring its screen. Not if it's in use.
-        if !switching && !paused && prefs.bool(forKey: "screenOff") { send("sleep 1.5\n" + Companion.lockScript) }
+        // If scrcpy ended by itself, lock the phone after it has finished restoring the screen. Not if it's in use.
+        if !switching && locksOnClose { send("sleep 1.5\n" + Companion.lockScript) }
+        notify_set_state(closeToken, 0)
+        notify_cancel(closeToken)
+        notify_cancel(closingToken)
         setNavKeys(0)
         if let t = touches, t.isRunning { t.terminate() }
         if !switching { phoneKeyboard(true) }
@@ -456,6 +468,28 @@ final class Companion: NSObject {
         NSAnimationContext.runAnimationGroup { c in
             c.duration = on ? 0.15 : 0.3
             bar.animator().alphaValue = on ? 1 : 0
+        }
+    }
+
+    // scrcpy lights the phone's screen again as it closes, unless the phone is already asleep.
+    private func windowClosed() {
+        closing = true
+        lockFirst { [pid] in notify_post("local.myphone.closed.\(pid)") }
+    }
+
+    // Locks the phone if it should be, then continues once its screen is off.
+    func lockFirst(_ done: @escaping () -> Void) {
+        guard locksOnClose else { done(); return }
+        locked = true
+        let p = makeProcess("adb", ["-s", serial, "shell", Companion.lockScript])
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        DispatchQueue.global(qos: .userInitiated).async {
+            if (try? p.run()) != nil {
+                limit(p, 8)
+                _ = pipe.fileHandleForReading.availableData // "off"
+            }
+            DispatchQueue.main.async(execute: done)
         }
     }
 

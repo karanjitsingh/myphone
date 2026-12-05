@@ -22,8 +22,8 @@ cp "$(brew --prefix scrcpy)/share/icons/hicolor/256x256/apps/disconnected.png" "
 
 clang -O2 -dynamiclib -fobjc-arc -I"$(brew --prefix sdl3)/include" -framework AppKit src/*.m -o "$RES/scroll.dylib"
 swiftc -O src/*.swift -o "$APP/Contents/MacOS/MyPhone"
-codesign --force --sign - "$RES/scroll.dylib"
-codesign --force --sign - "$APP"
+./sign.sh "$RES/scroll.dylib"
+./sign.sh "$APP"
 
 if [ "${1:-}" = install ]; then
   pkill -x MyPhone || true
