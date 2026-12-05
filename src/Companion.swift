@@ -229,6 +229,7 @@ final class Companion: NSObject {
         model.onNavBar = { [weak self] in self?.toggleBar() }
         model.onAwake = { [weak self] in self?.toggleAwake() }
         model.onScreenOff = { [weak self] in self?.toggleScreen() }
+        model.onLandscape = { [weak self] in self?.toggleLandscape() }
         model.onVolume = { [weak self] v in self?.setVolume(v) }
         model.onLock = { [weak self] in
             self?.menu.close()
@@ -311,6 +312,7 @@ final class Companion: NSObject {
 
     private func openMenu() {
         updateMenu()
+        model.landscape = lastFrame.width > lastFrame.height // sideways right now
         readVolume()
         menu.open()
     }
@@ -413,6 +415,16 @@ final class Companion: NSObject {
             }
             DispatchQueue.main.async(execute: done)
         }
+    }
+
+    // Turns the phone sideways even with auto-rotate off, or back upright. Auto-rotate is saved on the phone meanwhile
+    // and put back afterwards. Apps that fix their own orientation ignore this, as they do on the phone.
+    private func toggleLandscape() {
+        let on = !model.landscape
+        model.landscape = on
+        let saved = PhoneLink.remote + "/autorotate"
+        send(on ? "[ -f \(saved) ] || settings get system accelerometer_rotation > \(saved); settings put system accelerometer_rotation 0; settings put system user_rotation 1"
+                : "settings put system user_rotation 0; a=$(cat \(saved) 2>/dev/null); settings put system accelerometer_rotation ${a:-0}; rm -f \(saved)")
     }
 
     private func send(_ command: String) {

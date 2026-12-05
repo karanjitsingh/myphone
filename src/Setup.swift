@@ -2,7 +2,7 @@ import AppKit
 import IOKit
 import SwiftUI
 
-enum SetupStep: Int, CaseIterable { case plug, developer, debugging, tools, allow, wifi, share, done }
+enum SetupStep: Int, CaseIterable { case plug, developer, debugging, tools, allow, share, wifi, done }
 
 final class SetupModel: ObservableObject {
     @Published var step = SetupStep.plug
@@ -53,11 +53,12 @@ struct SetupView: View {
             return Page(icon: "wifi", title: "Go wireless",
                 lines: ["Make sure your phone is on the same Wi-Fi as this Mac, then click **Connect**."],
                 hint: model.failed ? "Couldn't reach your phone over Wi-Fi. Check it's on the same network as this Mac, then try again."
-                    : "Your phone won't ask whether to trust the network. You'll only need the cable again after your phone restarts.",
+                    : "Your phone won't ask whether to trust the network. Keep **USB debugging** on: My Phone needs it, even with no cable.",
                 waiting: model.working ? "Connecting…" : nil, next: model.working ? nil : model.failed ? "Try again" : "Connect", skip: "Use the cable")
-        case .share: return Page(icon: "square.and.arrow.up.fill", title: "Add Send to Mac",
-            lines: ["This puts a small app on your phone, so you can send photos, files and links to this Mac from any Share menu.",
-                    "It also lets your Mac reconnect by itself after your phone restarts, on Wi-Fi networks you've used it on."],
+        case .share: return Page(icon: "iphone.gen3", title: "Add My Phone to your phone",
+            lines: ["Adds **Send to Mac** to your phone's Share menu, for photos, files and links.",
+                    "Lets your Mac reconnect by itself after your phone restarts, on Wi-Fi networks you've used together.",
+                    "Gives you a **Reset** button on the phone, if its sound ever gets stuck."],
             hint: model.failed ? "That didn't work. Check your phone for a message, then try again." : "",
             waiting: model.working ? "Installing…" : nil, next: model.working ? nil : "Install", skip: model.working ? nil : "Not now")
         case .done: return Page(icon: "checkmark.seal.fill", title: "You're all set",
@@ -133,8 +134,8 @@ final class Setup: NSObject, NSWindowDelegate {
                 if !debugging { return developer ? .debugging : .developer }
                 return tools ? .allow : .tools
             }
-            if !wifi && !skipWifi { return .wifi }
-            return share || skipShare ? .done : .share
+            if !share && !skipShare { return .share } // first, so the Mac can reconnect after the phone restarts
+            return wifi || skipWifi ? .done : .wifi
         }
     }
 
@@ -235,7 +236,7 @@ final class Setup: NSObject, NSWindowDelegate {
     private func update(quietly: Bool = false) {
         guard model.success == nil, facts.step != model.step else { return }
         let messages: [SetupStep: String] = [.plug: "Found your phone", .debugging: "USB debugging is on", .tools: "Tools installed",
-                                             .allow: "This Mac is allowed", .wifi: "Connected over Wi-Fi", .share: "Send to Mac is ready"]
+                                             .allow: "This Mac is allowed", .wifi: "Connected over Wi-Fi", .share: "My Phone is on your phone"]
         guard !quietly, facts.step.rawValue > model.step.rawValue, let m = messages[model.step] else {
             model.step = facts.step
             clearStep()

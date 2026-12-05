@@ -5,8 +5,9 @@ final class MenuModel: ObservableObject {
     @Published var navBar = true
     @Published var awake = false
     @Published var screenOff = true
+    @Published var landscape = false
     @Published var volume: Double? // 0...1, nil until the phone answers
-    var onNavBar = {}, onAwake = {}, onScreenOff = {}, onLock = {}
+    var onNavBar = {}, onAwake = {}, onScreenOff = {}, onLandscape = {}, onLock = {}
     var onVolume: (Double) -> Void = { _ in }
 }
 
@@ -21,6 +22,7 @@ struct MenuView: View {
             Row(icon: "dock.rectangle", title: "Navigation bar", on: model.navBar, color: .blue, action: model.onNavBar)
             Row(icon: "sun.max.fill", title: "Keep awake", on: model.awake, color: .orange, action: model.onAwake)
             Row(icon: "iphone.slash", title: "Phone screen off", on: model.screenOff, color: .indigo, action: model.onScreenOff)
+            Row(icon: "rectangle.landscape.rotate", title: "Landscape", on: model.landscape, color: .teal, action: model.onLandscape)
             Row(icon: "lock.fill", title: "Lock phone", on: nil, color: .red, action: model.onLock)
         }
         .padding(12)
