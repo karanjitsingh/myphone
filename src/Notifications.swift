@@ -60,6 +60,7 @@ final class PhoneNotifications: NSObject, UNUserNotificationCenterDelegate {
                     Thread.sleep(forTimeInterval: 1)
                 } else {
                     misses += 1
+                    if misses % 4 == 1, PhoneLink.keep { PhoneLink.connect() }
                     if misses % 4 == 0, let id = phone {
                         for m in lines(["mdns", "services"]) where m.count >= 3 && m[0].hasPrefix("adb-\(id)-") && m[1].contains("_adb-tls-connect") {
                             quiet(["connect", m[2]])
@@ -86,6 +87,7 @@ final class PhoneNotifications: NSObject, UNUserNotificationCenterDelegate {
         stream = p
         logger.notice("listening for notifications")
         Inbox.collect(serial) // anything shared while the Mac was away
+        if !PhoneLink.isLink(serial) { DispatchQueue.global().async { PhoneLink.start(serial) } } // so the phone can be reached without it
         self.serial = serial
         findCall()
         var buffer = Data()

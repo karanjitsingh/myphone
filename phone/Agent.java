@@ -1,0 +1,492 @@
+import java.io.*;
+import java.lang.reflect.Proxy;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.security.cert.CertificateFactory;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
+import javax.net.ssl.*;
+
+// Lets My Phone reach the phone without wireless debugging, so Android never asks whether to trust a network.
+// Started over adb (usually the cable) and runs until the phone restarts. Listens on Wi-Fi, accepts only the Mac
+// whose certificate it was given, and speaks adb's own protocol inside that encrypted link. The Mac's adb then
+// treats it like any other connected phone.
+// Usage: app_process / Agent <folder> <name to announce> <version>
+public class Agent {
+    static String dir, name;
+    static boolean debug;
+    static final int CNXN = 0x4e584e43, OPEN = 0x4e45504f, OKAY = 0x59414b4f, CLSE = 0x45534c43, WRTE = 0x45545257;
+    static final int VERSION = 0x01000001, MAX = 256 * 1024;
+
+    static void log(String s) { System.out.println(new java.util.Date() + " " + s); System.out.flush(); }
+
+    public static void main(String[] a) throws Exception {
+        dir = a[0];
+        name = a[1];
+        debug = new File(dir + "/debug").exists();
+        SSLContext tls = tls();
+        final ServerSocket server = new ServerSocket(a.length > 3 ? Integer.parseInt(a[3]) : 0);
+        log("listening on " + server.getLocalPort());
+        Thread accept = new Thread(() -> {
+            while (true) {
+                try {
+                    Socket s = server.accept();
+                    new Thread(() -> serve(tls, s)).start();
+                } catch (Exception e) { log("accept: " + e); }
+            }
+        });
+        accept.start();
+        Object context = Phone.context();
+        try { announce(context, server.getLocalPort()); } catch (Exception e) { log("can't announce: " + cause(e)); }
+        Phone.c("android.os.Looper").getMethod("loop").invoke(null);
+    }
+
+    static String cause(Throwable t) {
+        while (t.getCause() != null) t = t.getCause();
+        return t.toString();
+    }
+
+    static SSLContext tls() throws Exception {
+        char[] pass = "myphone".toCharArray();
+        KeyStore mine = KeyStore.getInstance("PKCS12");
+        try (InputStream in = new FileInputStream(dir + "/phone.p12")) { mine.load(in, pass); }
+        KeyManagerFactory km = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        km.init(mine, pass);
+        KeyStore mac = KeyStore.getInstance(KeyStore.getDefaultType());
+        mac.load(null, null);
+        try (InputStream in = new FileInputStream(dir + "/mac.pem")) {
+            mac.setCertificateEntry("mac", CertificateFactory.getInstance("X.509").generateCertificate(in));
+        }
+        TrustManagerFactory tm = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        tm.init(mac);
+        SSLContext c = SSLContext.getInstance("TLS");
+        c.init(km.getKeyManagers(), tm.getTrustManagers(), null);
+        return c;
+    }
+
+    // So the Mac can find the phone on whatever Wi-Fi it's on.
+    static void announce(Object context, int port) throws Exception {
+        Class<?> info = Phone.c("android.net.nsd.NsdServiceInfo"), manager = Phone.c("android.net.nsd.NsdManager");
+        Class<?> listener = Phone.c("android.net.nsd.NsdManager$RegistrationListener");
+        Object i = info.getConstructor().newInstance();
+        info.getMethod("setServiceName", String.class).invoke(i, name);
+        info.getMethod("setServiceType", String.class).invoke(i, "_myphone._tcp");
+        info.getMethod("setPort", int.class).invoke(i, port);
+        // Network services check that the caller's package matches its user, so act as the shell app.
+        Class<?> ctx = Phone.c("android.content.Context");
+        context = ctx.getMethod("createPackageContext", String.class, int.class).invoke(context, "com.android.shell", 0);
+        Object m = Phone.c("android.content.Context").getMethod("getSystemService", String.class).invoke(context, "servicediscovery");
+        Object l = Proxy.newProxyInstance(Agent.class.getClassLoader(), new Class<?>[] {listener}, (self, method, args) -> {
+            if (method.getName().equals("hashCode")) return 1;
+            if (method.getName().equals("equals")) return self == args[0];
+            if (method.getName().startsWith("on")) log("announce: " + method.getName());
+            return null;
+        });
+        manager.getMethod("registerService", info, int.class, listener).invoke(m, i, 1, l);
+    }
+
+    // A minute without traffic starts checks; four missed ones (five minutes in all) end the connection.
+    static void keepAlive(Socket s) {
+        try {
+            s.setKeepAlive(true);
+            Object fd = Socket.class.getMethod("getFileDescriptor$").invoke(s);
+            Class<?> os = Phone.c("android.system.Os");
+            java.lang.reflect.Method set = os.getMethod("setsockoptInt", FileDescriptor.class, int.class, int.class, int.class);
+            set.invoke(null, fd, 6, 4, 60); // TCP_KEEPIDLE
+            set.invoke(null, fd, 6, 5, 60); // TCP_KEEPINTVL
+            set.invoke(null, fd, 6, 6, 4); // TCP_KEEPCNT
+        } catch (Exception e) { log("keepalive: " + cause(e)); }
+    }
+
+    static void serve(SSLContext tls, Socket plain) {
+        String from = plain.getInetAddress().getHostAddress();
+        try {
+            keepAlive(plain);
+            plain.setTcpNoDelay(true);
+            SSLSocket s = (SSLSocket) tls.getSocketFactory().createSocket(plain, null, plain.getPort(), true);
+            s.setUseClientMode(false);
+            s.setNeedClientAuth(true);
+            s.startHandshake();
+            log("connected from " + from);
+            new Session(s).run();
+        } catch (Exception e) {
+            log("connection from " + from + " ended: " + cause(e));
+        }
+        try { plain.close(); } catch (Exception e) { }
+    }
+
+    // One connection from the Mac's adb, carrying many streams.
+    static class Session {
+        final DataInputStream in;
+        final OutputStream out;
+        final Map<Integer, Stream> streams = new ConcurrentHashMap<>();
+        int next = 1, max = MAX;
+
+        Session(Socket s) throws IOException {
+            in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 65536));
+            out = new BufferedOutputStream(s.getOutputStream(), 65536);
+        }
+
+        synchronized void send(int cmd, int a0, int a1, byte[] data, int off, int len) throws IOException {
+            ByteBuffer h = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN);
+            h.putInt(cmd).putInt(a0).putInt(a1).putInt(len).putInt(0).putInt(~cmd);
+            out.write(h.array());
+            if (len > 0) out.write(data, off, len);
+            out.flush();
+        }
+
+        void send(int cmd, int a0, int a1) throws IOException { send(cmd, a0, a1, null, 0, 0); }
+
+        void run() throws Exception {
+            byte[] h = new byte[24];
+            try {
+                while (true) {
+                    in.readFully(h);
+                    ByteBuffer b = ByteBuffer.wrap(h).order(ByteOrder.LITTLE_ENDIAN);
+                    int cmd = b.getInt(), a0 = b.getInt(), a1 = b.getInt(), len = b.getInt();
+                    if (debug && cmd != WRTE) log("in " + new String(h, 0, 4, StandardCharsets.US_ASCII) + " " + a0 + " " + a1 + " " + len);
+                    if (len < 0 || len > 1 << 20) throw new IOException("bad length");
+                    byte[] data = new byte[len];
+                    in.readFully(data);
+                    if (cmd == CNXN) {
+                        max = Math.min(MAX, a1);
+                        byte[] banner = banner();
+                        send(CNXN, VERSION, MAX, banner, 0, banner.length);
+                    } else if (cmd == OPEN) {
+                        String service = new String(data, StandardCharsets.UTF_8).replace("\0", "");
+                        Stream st = Stream.make(this, next++, a0, service);
+                        if (st == null) send(CLSE, 0, a0);
+                        else {
+                            streams.put(st.id, st);
+                            send(OKAY, st.id, a0);
+                            st.start();
+                        }
+                    } else if (cmd == OKAY) {
+                        Stream st = streams.get(a1);
+                        if (st != null) st.ready.release();
+                    } else if (cmd == WRTE) {
+                        Stream st = streams.get(a1);
+                        if (st != null) {
+                            st.received(data);
+                            send(OKAY, a1, a0);
+                        }
+                    } else if (cmd == CLSE) {
+                        Stream st = streams.get(a1);
+                        if (st != null) st.close();
+                    }
+                }
+            } finally {
+                for (Stream st : streams.values()) st.close();
+            }
+        }
+
+        byte[] banner() {
+            String p = "";
+            for (String k : new String[] {"ro.product.name", "ro.product.model", "ro.product.device"})
+                p += k + "=" + prop(k) + ";";
+            return ("device::" + p + "features=").getBytes(StandardCharsets.UTF_8);
+        }
+    }
+
+    static String prop(String k) {
+        try {
+            return (String) Phone.c("android.os.SystemProperties").getMethod("get", String.class).invoke(null, k);
+        } catch (Exception e) { return ""; }
+    }
+
+    // One adb stream: a shell command, file transfer or socket.
+    abstract static class Stream {
+        final Session session;
+        final int id, remote;
+        final Semaphore ready = new Semaphore(1); // adb sends one packet at a time, then waits for OKAY
+        volatile boolean closed;
+
+        Stream(Session s, int id, int remote) { session = s; this.id = id; this.remote = remote; }
+
+        static Stream make(Session s, int id, int remote, String service) {
+            try {
+                if (service.equals("shell:getevent -lq")) return new Touches(s, id, remote);
+                if (service.startsWith("shell:")) return new Command(s, id, remote, service.substring(6), true);
+                if (service.startsWith("exec:")) return new Command(s, id, remote, service.substring(5), false);
+                if (service.equals("sync:")) return new Sync(s, id, remote);
+                if (service.startsWith("localabstract:")) return new Local(s, id, remote, service.substring(14));
+                if (service.startsWith("tcp:")) return new Tcp(s, id, remote, Integer.parseInt(service.substring(4)));
+            } catch (Exception e) {
+                log("can't open " + service.split(":")[0] + ": " + cause(e));
+                return null;
+            }
+            log("not supported: " + service.split("[:,]")[0]);
+            return null;
+        }
+
+        abstract void start() throws Exception;
+        abstract void received(byte[] data) throws Exception;
+        void ended() { }
+
+        void write(byte[] b, int off, int len) throws Exception {
+            while (len > 0 && !closed) {
+                int n = Math.min(len, session.max);
+                ready.acquire();
+                if (closed) return;
+                session.send(WRTE, id, remote, b, off, n);
+                if (debug) log("out WRTE " + id + " " + n);
+                off += n;
+                len -= n;
+            }
+        }
+
+        // Copies from the phone side until it ends, then closes.
+        void pump(InputStream from) {
+            new Thread(() -> {
+                byte[] b = new byte[64 * 1024];
+                try { for (int n; (n = from.read(b)) > 0; ) write(b, 0, n); } catch (Exception e) { }
+                close();
+            }).start();
+        }
+
+        void close() {
+            synchronized (this) {
+                if (closed) return;
+                closed = true;
+            }
+            ready.release();
+            session.streams.remove(id);
+            ended();
+            try { session.send(CLSE, id, remote); } catch (Exception e) { }
+        }
+    }
+
+    // shell: and exec:, without a terminal.
+    static class Command extends Stream {
+        final String command;
+        final boolean errors;
+        Process p;
+        int pid;
+
+        Command(Session s, int id, int remote, String command, boolean errors) {
+            super(s, id, remote);
+            this.command = command.isEmpty() ? "sh" : command;
+            this.errors = errors;
+        }
+
+        void start() throws Exception {
+            // Its own process group, so closing the stream ends everything it started.
+            ProcessBuilder b = new ProcessBuilder("setsid", "sh", "-c", command);
+            if (errors) b.redirectErrorStream(true);
+            else b.redirectError(new File("/dev/null"));
+            p = b.start();
+            try {
+                java.lang.reflect.Field f = p.getClass().getDeclaredField("pid");
+                f.setAccessible(true);
+                pid = f.getInt(p);
+            } catch (Exception e) { }
+            pump(p.getInputStream());
+        }
+
+        void received(byte[] data) throws Exception {
+            OutputStream o = p.getOutputStream();
+            o.write(data);
+            o.flush();
+        }
+
+        void ended() {
+            if (pid > 0) {
+                try { Runtime.getRuntime().exec(new String[] {"kill", "-9", "-" + pid}); } catch (Exception e) { }
+            }
+            p.destroy();
+        }
+    }
+
+    // My Phone watches for touches with "getevent -lq", which only prints promptly to a terminal.
+    // Reading the input devices here gives the lines it looks for straight away.
+    static class Touches extends Stream {
+        volatile boolean on = true;
+
+        Touches(Session s, int id, int remote) { super(s, id, remote); }
+
+        void start() {
+            File[] devices = new File("/dev/input").listFiles((d, n) -> n.startsWith("event"));
+            if (devices == null) { close(); return; }
+            for (File d : devices) {
+                new Thread(() -> {
+                    try (FileInputStream in = new FileInputStream(d)) {
+                        byte[] e = new byte[24]; // struct input_event on 64-bit
+                        while (on && in.read(e) == 24) {
+                            ByteBuffer b = ByteBuffer.wrap(e).order(ByteOrder.LITTLE_ENDIAN);
+                            int type = b.getShort(16), code = b.getShort(18) & 0xffff, value = b.getInt(20);
+                            if (type != 1 || value != 1) continue; // only key and button presses
+                            String key = code == 0x14a ? "BTN_TOUCH" : code == 116 ? "KEY_POWER" : null;
+                            if (key == null) continue;
+                            byte[] line = (d.getPath() + ": EV_KEY       " + key + "            DOWN\n").getBytes();
+                            synchronized (this) { write(line, 0, line.length); }
+                        }
+                    } catch (Exception e) { }
+                }).start();
+            }
+        }
+
+        void received(byte[] data) { }
+        void ended() { on = false; }
+    }
+
+    // Unix sockets on the phone, such as scrcpy's.
+    static class Local extends Stream {
+        final Object socket;
+        final OutputStream to;
+
+        Local(Session s, int id, int remote, String name) throws Exception {
+            super(s, id, remote);
+            Class<?> ls = Phone.c("android.net.LocalSocket"), la = Phone.c("android.net.LocalSocketAddress");
+            socket = ls.getConstructor().newInstance();
+            ls.getMethod("connect", la).invoke(socket, la.getConstructor(String.class).newInstance(name));
+            to = (OutputStream) ls.getMethod("getOutputStream").invoke(socket);
+        }
+
+        void start() throws Exception { pump((InputStream) socket.getClass().getMethod("getInputStream").invoke(socket)); }
+        void received(byte[] data) throws Exception { to.write(data); to.flush(); }
+        void ended() { try { socket.getClass().getMethod("close").invoke(socket); } catch (Exception e) { } }
+    }
+
+    static class Tcp extends Stream {
+        final Socket socket;
+
+        Tcp(Session s, int id, int remote, int port) throws Exception {
+            super(s, id, remote);
+            socket = new Socket("127.0.0.1", port);
+        }
+
+        void start() throws Exception { pump(socket.getInputStream()); }
+        void received(byte[] data) throws Exception { socket.getOutputStream().write(data); }
+        void ended() { try { socket.close(); } catch (Exception e) { } }
+    }
+
+    // adb push and pull: requests of a 4-letter id and a length, then data.
+    static class Sync extends Stream {
+        final PipedOutputStream feed = new PipedOutputStream();
+        final DataInputStream req;
+        final ByteArrayOutputStream reply = new ByteArrayOutputStream();
+
+        Sync(Session s, int id, int remote) throws IOException {
+            super(s, id, remote);
+            req = new DataInputStream(new PipedInputStream(feed, 1 << 20));
+        }
+
+        void start() {
+            new Thread(() -> {
+                try { while (!closed && request()) { } } catch (Exception e) { log("sync: " + cause(e)); }
+                close();
+            }).start();
+        }
+
+        void received(byte[] data) throws Exception { feed.write(data); feed.flush(); }
+        void ended() { try { feed.close(); } catch (Exception e) { } }
+
+        int le() throws IOException { return Integer.reverseBytes(req.readInt()); }
+
+        String id4() throws IOException {
+            byte[] b = new byte[4];
+            req.readFully(b);
+            return new String(b, StandardCharsets.US_ASCII);
+        }
+
+        String text(int len) throws IOException {
+            byte[] b = new byte[len];
+            req.readFully(b);
+            return new String(b, StandardCharsets.UTF_8);
+        }
+
+        void put(String id, int... values) {
+            reply.write(id.getBytes(StandardCharsets.US_ASCII), 0, 4);
+            for (int v : values) for (int i = 0; i < 4; i++) reply.write(v >> (8 * i));
+        }
+
+        void flush() throws Exception {
+            byte[] b = reply.toByteArray();
+            reply.reset();
+            write(b, 0, b.length);
+        }
+
+        void fail(String message) throws Exception {
+            byte[] m = message.getBytes(StandardCharsets.UTF_8);
+            put("FAIL", m.length);
+            reply.write(m, 0, m.length);
+            flush();
+        }
+
+        int[] stat(String path) {
+            try {
+                Object st = Phone.c("android.system.Os").getMethod("lstat", String.class).invoke(null, path);
+                Class<?> c = st.getClass();
+                return new int[] {c.getField("st_mode").getInt(st), (int) c.getField("st_size").getLong(st), (int) c.getField("st_mtime").getLong(st)};
+            } catch (Exception e) { return new int[] {0, 0, 0}; }
+        }
+
+        boolean request() throws Exception {
+            String id = id4();
+            int len = le();
+            if (id.equals("QUIT")) return false;
+            String path = text(len);
+            if (id.equals("STAT")) {
+                int[] s = stat(path);
+                put("STAT", s[0], s[1], s[2]);
+                flush();
+            } else if (id.equals("LIST")) {
+                String[] names = new File(path).list();
+                if (names != null) for (String n : names) {
+                    int[] s = stat(path + "/" + n);
+                    byte[] nb = n.getBytes(StandardCharsets.UTF_8);
+                    put("DENT", s[0], s[1], s[2], nb.length);
+                    reply.write(nb, 0, nb.length);
+                }
+                put("DONE", 0, 0, 0, 0);
+                flush();
+            } else if (id.equals("SEND")) {
+                int comma = path.lastIndexOf(',');
+                File f = new File(comma < 0 ? path : path.substring(0, comma));
+                f.getParentFile().mkdirs();
+                String error = null;
+                OutputStream o = null;
+                try { o = new FileOutputStream(f); } catch (Exception e) { error = cause(e); }
+                byte[] buf = new byte[65536];
+                while (true) {
+                    String part = id4();
+                    int n = le();
+                    if (part.equals("DONE")) {
+                        if (o != null) o.close();
+                        f.setLastModified(n * 1000L);
+                        break;
+                    }
+                    if (!part.equals("DATA")) throw new IOException("unexpected " + part);
+                    while (n > 0) {
+                        int k = req.read(buf, 0, Math.min(n, buf.length));
+                        if (k < 0) throw new EOFException();
+                        if (o != null) o.write(buf, 0, k);
+                        n -= k;
+                    }
+                }
+                if (error != null) fail(error);
+                else { put("OKAY", 0); flush(); }
+            } else if (id.equals("RECV")) {
+                try (InputStream i = new FileInputStream(path)) {
+                    byte[] buf = new byte[64 * 1024];
+                    for (int n; (n = i.read(buf)) > 0; ) {
+                        put("DATA", n);
+                        reply.write(buf, 0, n);
+                        flush();
+                    }
+                    put("DONE", 0);
+                    flush();
+                } catch (FileNotFoundException e) { fail(cause(e)); }
+            } else {
+                fail("not supported: " + id);
+                return false;
+            }
+            return true;
+        }
+    }
+}

@@ -5,9 +5,10 @@ final class StatusModel: ObservableObject {
     @Published var open = false
     @Published var notify = true
     @Published var calls = false
+    @Published var keep = true
     @Published var microphone = ""
     @Published var speaker = ""
-    var onRetry = {}, onOpen = {}, onSetup = {}, onNotify = {}, onCalls = {}, onSound: (Bool) -> Void = { _ in }, onQuit = {}
+    var onRetry = {}, onOpen = {}, onSetup = {}, onKeep = {}, onNotify = {}, onCalls = {}, onSound: (Bool) -> Void = { _ in }, onQuit = {}
 }
 
 struct StatusView: View {
@@ -32,6 +33,7 @@ struct StatusView: View {
                 Row(icon: "iphone", title: model.open ? "Show phone" : "Open phone", on: nil, color: .blue, action: model.onOpen)
             }
             Row(icon: "bell.fill", title: "Notifications", on: model.notify, color: .pink, action: model.onNotify)
+            Row(icon: "link", title: "Keep connected", on: model.keep, color: .teal, action: model.onKeep)
             Row(icon: "phone.fill", title: "Calls on this Mac", on: model.calls, color: .green, action: model.onCalls)
             Group {
                 Row(icon: "mic.fill", title: "Microphone", on: nil, color: .orange, value: model.microphone) { model.onSound(true) }
@@ -84,6 +86,13 @@ final class StatusItem: NSObject {
         model.onRetry = { [weak self] in self?.panel.close(); Trouble.shared.retry() }
         model.onOpen = { [weak self] in self?.panel.close(); openPhone() }
         model.onSetup = { [weak self] in self?.panel.close(); Setup.shared.show() }
+        model.onKeep = { [weak self] in
+            let on = !PhoneLink.keep
+            UserDefaults.standard.set(on, forKey: "keepConnected")
+            self?.model.keep = on
+            // Off: the phone is reached only while its window is open.
+            DispatchQueue.global().async { if on { PhoneLink.connect() } else if mirror?.isRunning != true { PhoneLink.disconnect() } }
+        }
         model.onNotify = { [weak self] in
             let on = !UserDefaults.standard.bool(forKey: "notify")
             UserDefaults.standard.set(on, forKey: "notify")
@@ -119,6 +128,7 @@ final class StatusItem: NSObject {
         Calls.shared.unhide()
         model.open = mirror?.isRunning == true && Trouble.shared.frozen == nil
         model.notify = UserDefaults.standard.bool(forKey: "notify")
+        model.keep = PhoneLink.keep
         model.calls = UserDefaults.standard.bool(forKey: "calls")
         showSound()
         let f = item.button?.window?.frame ?? .zero

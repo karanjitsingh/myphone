@@ -6,6 +6,7 @@ func isWifi(_ serial: String) -> Bool { serial.contains("._adb-tls") || serial.c
 
 func belongs(_ serial: String, to phone: String) -> Bool {
     if serial == phone || serial.hasPrefix("adb-\(phone)-") { return true }
+    if PhoneLink.isLink(serial) { return PhoneLink.phone == phone }
     return serial.contains(":") && phoneID(serial) == phone
 }
 

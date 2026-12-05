@@ -100,6 +100,7 @@ func findPhone(_ phone: String?, avoid: String? = nil) -> (serial: String?, unau
             continue
         }
         unauthorized = devices.contains { $0[1] == "unauthorized" }
+        if attempt == 2 { PhoneLink.connect() } // the phone was asked for, so connect even if Keep connected is off
         // adb normally reconnects to paired phones by itself; nudge it if not.
         if attempt >= 6 && attempt % 2 == 0 {
             for s in lines(["mdns", "services"]) where s.count >= 3 && s[1].contains("_adb-tls-connect") {
@@ -206,7 +207,7 @@ func start(_ resume: Resume? = nil) {
             if found.unauthorized {
                 warn("Approve this Mac on your phone", "Unlock your phone and tap Allow on the USB debugging prompt. If there's no prompt, unplug the cable and plug it back in.", resume)
             } else {
-                warn("Can't find your phone", "Turn on Wireless debugging on your phone and make sure it's on the same Wi-Fi as this Mac, or plug it in.", resume)
+                warn("Can't find your phone", "Make sure it's on the same Wi-Fi as this Mac. If it restarted, plug it in with a cable once.", resume)
             }
             return
         }
@@ -215,6 +216,7 @@ func start(_ resume: Resume? = nil) {
         var args = ["--serial", serial, "--window-title", "My Phone",
                     "--shortcut-mod=lalt,lsuper,rsuper", "--max-size=1920", "--max-fps=60", "--video-bit-rate=6M"]
         args += viewOnly ? ["--no-control", "--no-audio", "--no-power-on"] : ["--keyboard=uhid"]
+        if PhoneLink.isLink(serial) { args += ["--force-adb-forward"] } // the link has no "adb reverse"
         DispatchQueue.main.sync {
             // Leave room under the window for the navigation bar.
             guard let s = NSScreen.screens.first else { return }
@@ -295,6 +297,7 @@ func start(_ resume: Resume? = nil) {
             warn("Couldn't open your phone", "Unlock your phone, check it's still connected, and try again.", connection: false, resume)
         } else {
             DispatchQueue.main.async { busy = false } // stay in the menu bar
+            if !PhoneLink.keep, PhoneLink.isLink(serial) { PhoneLink.disconnect() }
         }
     }
 }
@@ -344,7 +347,7 @@ class Delegate: NSObject, NSApplicationDelegate {
 }
 
 if CommandLine.arguments.contains("--test-sound") { CallAudio.test(); exit(0) }
-UserDefaults.standard.register(defaults: ["screenOff": true, "notify": true])
+UserDefaults.standard.register(defaults: ["screenOff": true, "notify": true, "keepConnected": true])
 let delegate = Delegate()
 NSApplication.shared.delegate = delegate
 NSApp.setActivationPolicy(.accessory)

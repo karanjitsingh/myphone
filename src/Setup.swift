@@ -1,5 +1,4 @@
 import AppKit
-import CoreImage
 import IOKit
 import SwiftUI
 
@@ -12,8 +11,7 @@ final class SetupModel: ObservableObject {
     @Published var copied = false
     @Published var working = false // waiting for the phone after a button was pressed
     @Published var failed = false
-    @Published var qr: NSImage? // the other way to connect over Wi-Fi
-    var onNext = {}, onSkip = {}, onCode = {}
+    var onNext = {}, onSkip = {}
 
     var command: String {
         brew ? "\(bin)brew install scrcpy android-platform-tools"
@@ -52,15 +50,11 @@ struct SetupView: View {
             lines: ["Unlock your phone. It's asking whether to allow USB debugging.", "Tick **Always allow from this computer**, then tap **Allow**."],
             hint: "No question? Unplug the cable and plug it back in.", waiting: "Waiting for you to tap Allow…")
         case .wifi:
-            if model.qr != nil {
-                return Page(icon: "", title: "Scan this with your phone",
-                    lines: ["In **Developer options**, turn on **Wireless debugging** and tap its name.", "Tap **Pair device with QR code** and scan."],
-                    hint: model.failed ? "That didn't work. Scan the new code to try again." : "", waiting: "Waiting for a scan…", skip: "Use the cable")
-            }
             return Page(icon: "wifi", title: "Go wireless",
-                lines: ["Make sure your phone is on the same Wi-Fi as this Mac, then click **Turn on**.",
-                        "On the phone, tick **Always allow on this network** and tap **Allow**."],
-                waiting: model.working ? "Connecting…" : nil, next: model.working ? "Ask again" : "Turn on", skip: "Use the cable")
+                lines: ["Make sure your phone is on the same Wi-Fi as this Mac, then click **Connect**."],
+                hint: model.failed ? "Couldn't reach your phone over Wi-Fi. Check it's on the same network as this Mac, then try again."
+                    : "Your phone won't ask whether to trust the network. You'll only need the cable again after your phone restarts.",
+                waiting: model.working ? "Connecting…" : nil, next: model.working ? nil : model.failed ? "Try again" : "Connect", skip: "Use the cable")
         case .share: return Page(icon: "square.and.arrow.up.fill", title: "Add Send to Mac",
             lines: ["This puts a small app on your phone, so you can send photos, files and links to this Mac from any Share menu."],
             hint: model.failed ? "That didn't work. Check your phone for a message, then try again." : "",
@@ -84,13 +78,7 @@ struct SetupView: View {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 64)).foregroundColor(.green)
                 Text(s).font(.system(size: 20, weight: .semibold)).padding(.top, 14)
             } else {
-                if let q = model.qr, model.step == .wifi {
-                    Image(nsImage: q).resizable().frame(width: 150, height: 150)
-                        .padding(8).background(RoundedRectangle(cornerRadius: 12).fill(Color.white))
-                        .accessibilityLabel("Pairing QR code")
-                } else {
-                    Image(systemName: p.icon).font(.system(size: 46)).foregroundColor(model.step == .done ? .green : .accentColor).frame(height: 60)
-                }
+                Image(systemName: p.icon).font(.system(size: 46)).foregroundColor(model.step == .done ? .green : .accentColor).frame(height: 60)
                 Text(p.title).font(.system(size: 24, weight: .bold)).padding(.top, 14).padding(.bottom, 12)
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(Array(p.lines.enumerated()), id: \.offset) { i, line in
@@ -114,7 +102,6 @@ struct SetupView: View {
                         Text(w).font(.system(size: 12)).foregroundColor(.secondary)
                     }
                     Spacer()
-                    if model.step == .wifi, model.working, model.qr == nil { Button("Use a code", action: model.onCode) }
                     if let s = p.skip { Button(s, action: model.onSkip) }
                     if let n = p.next { Button(n, action: model.onNext).keyboardShortcut(.defaultAction) }
                 }
@@ -154,7 +141,6 @@ final class Setup: NSObject, NSWindowDelegate {
     private(set) var facts = Facts()
     private var window: NSWindow?
     private var round = 0
-    private var pair: (id: String, password: String)? // what's in the QR code
 
     func show() {
         if window == nil {
@@ -168,7 +154,6 @@ final class Setup: NSObject, NSWindowDelegate {
             window = w
             model.onNext = { [weak self] in self?.next() }
             model.onSkip = { [weak self] in self?.skip() }
-            model.onCode = { [weak self] in self?.newCode() }
         }
         if window?.isVisible != true {
             begin()
@@ -180,8 +165,6 @@ final class Setup: NSObject, NSWindowDelegate {
 
     func begin() {
         facts = Facts()
-        pair = nil
-        model.qr = nil
         model.success = nil
         model.copied = false
         model.step = .plug
@@ -226,8 +209,16 @@ final class Setup: NSObject, NSWindowDelegate {
         case .wifi:
             guard let p = facts.phone else { return }
             model.working = true
-            // Off first, so that asking again brings the question back.
-            DispatchQueue.global().async { quiet(["-s", p, "shell", "settings put global adb_wifi_enabled 0; sleep 1; settings put global adb_wifi_enabled 1"]) }
+            model.failed = false
+            let r = round
+            DispatchQueue.global().async { [self] in
+                PhoneLink.start(p)
+                PhoneLink.connect()
+                // The next check moves on once it's connected.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [self] in
+                    if r == round, model.step == .wifi, model.working { model.working = false; model.failed = true }
+                }
+            }
         case .share: installShare()
         case .done: finish()
         default: break
@@ -262,7 +253,6 @@ final class Setup: NSObject, NSWindowDelegate {
     // Checks everything the Mac can see. Runs off the main thread.
     private func look(_ r: Int) {
         var f = DispatchQueue.main.sync { facts }
-        let code = DispatchQueue.main.sync { pair }
         let fm = FileManager.default
         let brew = fm.isExecutableFile(atPath: bin + "brew")
         (f.plugged, f.debugging) = Setup.usbPhone()
@@ -279,9 +269,8 @@ final class Setup: NSObject, NSWindowDelegate {
                 f.usb = true
             }
             if let p = f.phone {
-                let wireless = ready.first { isWifi($0) && belongs($0, to: p) }
+                let wireless = ready.first { PhoneLink.isLink($0) && belongs($0, to: p) }
                 f.wifi = wireless != nil
-                if !f.wifi, f.step == .wifi { connect(p, code) }
                 if !f.share, let s = f.usb ? p : wireless {
                     f.share = lines(["-s", s, "shell", "pm path local.myphone.share"]).first?.first?.hasPrefix("package:") == true
                 }
@@ -299,21 +288,6 @@ final class Setup: NSObject, NSWindowDelegate {
         }
     }
 
-    private func connect(_ phone: String, _ code: (id: String, password: String)?) {
-        let services = lines(["mdns", "services"]).filter { $0.count >= 3 }
-        // Scanning the code makes the phone announce itself under the name in it.
-        if let c = code, let s = services.first(where: { $0[0] == "myphone-" + c.id && $0[1].contains("_adb-tls-pairing") }) {
-            let ok = lines(["pair", s[2], c.password], timeout: 20).joined().contains { $0.contains("Successfully paired") }
-            main { if !ok { self.newCode() }; self.model.failed = !ok }
-        }
-        for s in services where s[0].hasPrefix("adb-\(phone)-") && s[1].contains("_adb-tls-connect") { quiet(["connect", s[2]], timeout: 5) }
-    }
-
-    private func newCode() {
-        let c = (id: Setup.random(8), password: Setup.random(12))
-        pair = c
-        model.qr = Setup.code(c.id, c.password)
-    }
 
     private func installShare() {
         guard let p = facts.phone, let apk = Bundle.main.path(forResource: "share", ofType: "apk") else { model.failed = true; return }
@@ -351,17 +325,5 @@ final class Setup: NSObject, NSWindowDelegate {
             if number("idVendor") != 0x05ac, (kind.0 == 6 && kind.1 == 1) || name == "MTP" { plugged = true } // file transfer; iPhones have it too
         }
         return (plugged, debugging)
-    }
-
-    private static func random(_ n: Int) -> String {
-        String((0..<n).map { _ in "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789".randomElement()! })
-    }
-
-    // What the phone's "Pair device with QR code" expects.
-    static func code(_ id: String, _ password: String) -> NSImage? {
-        guard let f = CIFilter(name: "CIQRCodeGenerator") else { return nil }
-        f.setValue(Data("WIFI:T:ADB;S:myphone-\(id);P:\(password);;".utf8), forKey: "inputMessage")
-        guard let o = f.outputImage?.samplingNearest().transformed(by: .init(scaleX: 12, y: 12)), let c = CIContext().createCGImage(o, from: o.extent) else { return nil }
-        return NSImage(cgImage: c, size: o.extent.size)
     }
 }
