@@ -75,6 +75,11 @@ public class Call {
             if (line.matches("mCallState=[012]")) most = Math.max(most, line.charAt(11) - '0');
         }
         p.waitFor();
+        if (most == 0) {
+            // Calls from apps like WhatsApp don't show in the phone's call state, but put the sound in calling mode.
+            int m = (Integer) audio.getClass().getMethod("getMode").invoke(audio);
+            if (m == MODE_IN_COMMUNICATION || m == MODE_COMMUNICATION_REDIRECT) return "active";
+        }
         return most == 2 ? "active" : most == 1 ? "ringing" : "idle";
     }
 

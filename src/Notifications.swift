@@ -115,7 +115,8 @@ final class PhoneNotifications: NSObject, UNUserNotificationCenterDelegate {
         guard UserDefaults.standard.bool(forKey: "calls"), let serial = serial else { return }
         work.async { [self] in
             let p = makeProcess("adb", ["-s", serial, "shell",
-                "dumpsys telephony.registry | grep -qE '^ *mCallState=[12]' && dumpsys notification --noredact"])
+                // A phone call, or an app's call (WhatsApp and the like only show as calling-mode sound).
+                "{ dumpsys telephony.registry | grep -qE '^ *mCallState=[12]' || dumpsys audio | grep -q 'Actual mode = MODE_IN_COMMUNICATION'; } && dumpsys notification --noredact"])
             let pipe = Pipe()
             p.standardOutput = pipe
             guard (try? p.run()) != nil else { return }

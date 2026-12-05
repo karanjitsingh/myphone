@@ -126,7 +126,7 @@ final class Calls {
             model.name = name
             model.problem = nil
             model.muted = false
-            let p = makeProcess("adb", ["-s", serial, "shell", "-T",
+            let p = makeProcess("adb", ["-s", serial, "shell",
                 "CLASSPATH=/data/local/tmp/myphone-call.jar exec app_process / Call 2>/dev/null"])
             let output = Pipe(), stdin = Pipe()
             p.standardInput = stdin
