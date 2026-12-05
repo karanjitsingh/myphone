@@ -172,7 +172,16 @@ func finishSwitch(_ r: Resume, link: Link, waited: Double = 0) {
 func openPhone() {
     if Setup.needed { Setup.shared.show(); return }
     if Trouble.shared.frozen != nil { Trouble.shared.retry(); return }
-    if let p = mirror, p.isRunning { notify_post("local.myphone.focus"); return }
+    if let p = mirror, p.isRunning {
+        // macOS lets an app come forward only when the active app hands over, so take the click's focus and pass it on.
+        NSApp.activate()
+        if let app = NSRunningApplication(processIdentifier: p.processIdentifier) {
+            NSApp.yieldActivation(to: app)
+            app.activate(from: .current, options: [])
+        }
+        notify_post("local.myphone.focus")
+        return
+    }
     Trouble.shared.retry()
 }
 

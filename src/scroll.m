@@ -240,7 +240,8 @@ __attribute__((constructor)) static void setup(void) {
         pushKeyMod(SDLK_O, true, SDL_KMOD_LALT); pushKeyMod(SDLK_O, false, SDL_KMOD_LALT);
     });
     notify_register_dispatch("local.myphone.focus", &t, dispatch_get_main_queue(), ^(int x) {
-        [NSApp activateIgnoringOtherApps:YES];
+        if (@available(macOS 14, *)) [NSApp activate]; // accepts the focus My Phone hands over
+        else [NSApp activateIgnoringOtherApps:YES];
         for (NSWindow *w in NSApp.windows) if (w.isVisible && (w.styleMask & NSWindowStyleMaskTitled)) [w makeKeyAndOrderFront:nil];
     });
     notify_register_dispatch("local.myphone.screenon", &t, dispatch_get_main_queue(), ^(int x) {
