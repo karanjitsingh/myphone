@@ -46,6 +46,25 @@ struct SoundDevice {
     }
 }
 
+// What can be picked, including the Mac's default.
+struct SoundChoice: Identifiable {
+    let id: String, title: String, key: String, uid: String, on: Bool
+
+    static func all(input: Bool) -> [SoundChoice] {
+        let devices = SoundDevice.all(input: input), key = input ? "microphone" : "speaker"
+        let picked = devices.first { $0.uid == UserDefaults.standard.string(forKey: key) }
+        let standard = "Default" + (SoundDevice.standard(input: input, devices).map { " (\($0.name))" } ?? "")
+        return [SoundChoice(id: key, title: standard, key: key, uid: "", on: picked == nil)]
+            + devices.map { SoundChoice(id: key + $0.uid, title: $0.name, key: key, uid: $0.uid, on: $0.uid == picked?.uid) }
+    }
+
+    func pick() {
+        UserDefaults.standard.set(uid.isEmpty ? nil : uid, forKey: key)
+        Calls.shared.changeDevices()
+    }
+}
+
+// The same choices as a menu, for the call pop-up.
 final class SoundMenu: NSObject {
     static let shared = SoundMenu()
 
@@ -54,25 +73,16 @@ final class SoundMenu: NSObject {
         for input in [true, false] {
             if !input { menu.addItem(.separator()) }
             menu.addItem(.sectionHeader(title: input ? "Microphone" : "Speaker"))
-            let devices = SoundDevice.all(input: input), key = input ? "microphone" : "speaker"
-            let picked = devices.first { $0.uid == UserDefaults.standard.string(forKey: key) }
-            add(menu, "Same as Mac" + (SoundDevice.standard(input: input, devices).map { " (\($0.name))" } ?? ""), key, "", picked == nil)
-            for d in devices { add(menu, d.name, key, d.uid, d.uid == picked?.uid) }
+            for c in SoundChoice.all(input: input) {
+                let i = NSMenuItem(title: c.title, action: #selector(pick(_:)), keyEquivalent: "")
+                i.target = self
+                i.representedObject = c
+                i.state = c.on ? .on : .off
+                menu.addItem(i)
+            }
         }
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
-    private func add(_ menu: NSMenu, _ title: String, _ key: String, _ uid: String, _ on: Bool) {
-        let i = NSMenuItem(title: title, action: #selector(pick(_:)), keyEquivalent: "")
-        i.target = self
-        i.representedObject = [key, uid]
-        i.state = on ? .on : .off
-        menu.addItem(i)
-    }
-
-    @objc private func pick(_ i: NSMenuItem) {
-        guard let v = i.representedObject as? [String], v.count == 2 else { return }
-        UserDefaults.standard.set(v[1].isEmpty ? nil : v[1], forKey: v[0])
-        Calls.shared.changeDevices()
-    }
+    @objc private func pick(_ i: NSMenuItem) { (i.representedObject as? SoundChoice)?.pick() }
 }

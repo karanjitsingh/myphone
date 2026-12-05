@@ -13,7 +13,8 @@ import java.lang.reflect.Method;
 // Sound is 16 kHz, 16-bit, mono. If the Mac goes away, the call goes back to the phone.
 public class Call {
     static final int RATE = 16000, FRAME = RATE / 50 * 2; // 20 ms
-    static final int MODE_NORMAL = 0, MODE_CALL_REDIRECT = 5, REDIRECT_PSTN = 1;
+    static final int MODE_NORMAL = 0, MODE_IN_COMMUNICATION = 3, MODE_CALL_REDIRECT = 5, MODE_COMMUNICATION_REDIRECT = 6;
+    static final int REDIRECT_PSTN = 1, REDIRECT_VOIP = 2;
     static final int VOICE_DOWNLINK = 3, USAGE_CALL_ASSISTANT = 17, CONTENT_SPEECH = 1;
 
     static final DataOutputStream out = new DataOutputStream(new BufferedOutputStream(System.out));
@@ -120,14 +121,14 @@ public class Call {
         return b.getMethod("build").invoke(f);
     }
 
-    static Object open(String type, Object attributes, Object format, int buffer) throws Exception {
+    static Object open(String type, Object attributes, Object format, int buffer, int redirect) throws Exception {
         Class<?> b = Phone.c(type + "$Builder");
         Object o = b.getConstructor().newInstance();
         b.getMethod("setContext", Phone.c("android.content.Context")).invoke(o, context);
         b.getMethod("setAudioAttributes", Phone.c("android.media.AudioAttributes")).invoke(o, attributes);
         b.getMethod("setAudioFormat", Phone.c("android.media.AudioFormat")).invoke(o, format);
         b.getMethod("setBufferSizeInBytes", int.class).invoke(o, buffer);
-        b.getMethod("setCallRedirectionMode", int.class).invoke(o, REDIRECT_PSTN);
+        b.getMethod("setCallRedirectionMode", int.class).invoke(o, redirect);
         Object made = b.getMethod("build").invoke(o);
         if ((Integer) made.getClass().getMethod("getState").invoke(made) != 1) throw new IllegalStateException(type + " not ready");
         return made;
@@ -137,18 +138,24 @@ public class Call {
     static synchronized void talk() {
         if (talking) return;
         try {
-            redirected = true;
-            mode(MODE_CALL_REDIRECT);
-            Thread.sleep(150);
+            // Wi-Fi calls are carried like internet calls: their sound passes through Android, so it can be taken from there.
+            int m = (Integer) audio.getClass().getMethod("getMode").invoke(audio);
+            int redirect = m == MODE_IN_COMMUNICATION || m == MODE_COMMUNICATION_REDIRECT ? REDIRECT_VOIP : REDIRECT_PSTN;
+            say('L', (redirect == REDIRECT_VOIP ? "Wi-Fi" : "mobile") + " call, mode " + m);
+            if (redirect == REDIRECT_PSTN) {
+                redirected = true;
+                mode(MODE_CALL_REDIRECT);
+                Thread.sleep(150);
+            }
             Class<?> ab = Phone.c("android.media.AudioAttributes$Builder");
             Object a = ab.getConstructor().newInstance();
             ab.getMethod("setInternalCapturePreset", int.class).invoke(a, VOICE_DOWNLINK);
-            Object from = open("android.media.AudioRecord", ab.getMethod("build").invoke(a), format("CHANNEL_IN_MONO"), FRAME * 8);
+            Object from = open("android.media.AudioRecord", ab.getMethod("build").invoke(a), format("CHANNEL_IN_MONO"), FRAME * 8, redirect);
             record = from;
             a = ab.getConstructor().newInstance();
             ab.getMethod("setSystemUsage", int.class).invoke(a, USAGE_CALL_ASSISTANT);
             ab.getMethod("setContentType", int.class).invoke(a, CONTENT_SPEECH);
-            Object to = open("android.media.AudioTrack", ab.getMethod("build").invoke(a), format("CHANNEL_OUT_MONO"), FRAME * 8);
+            Object to = open("android.media.AudioTrack", ab.getMethod("build").invoke(a), format("CHANNEL_OUT_MONO"), FRAME * 8, redirect);
             track = to;
             from.getClass().getMethod("startRecording").invoke(from);
             to.getClass().getMethod("play").invoke(to);
