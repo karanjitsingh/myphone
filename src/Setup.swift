@@ -172,7 +172,7 @@ final class Setup: NSObject, NSWindowDelegate {
         }
         if window?.isVisible != true {
             begin()
-            window?.center()
+            placeInCenter()
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -197,6 +197,16 @@ final class Setup: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ n: Notification) { round += 1 }
+
+    // NSWindow.center() leaves it high on the screen; this puts it in the middle of the screen with the pointer.
+    private func placeInCenter() {
+        guard let w = window else { return }
+        w.layoutIfNeeded()
+        let m = NSEvent.mouseLocation
+        guard let v = (NSScreen.screens.first { $0.frame.contains(m) } ?? NSScreen.main)?.visibleFrame else { w.center(); return }
+        let s = w.frame.size
+        w.setFrameOrigin(NSPoint(x: (v.midX - s.width / 2).rounded(), y: (v.midY - s.height / 2).rounded()))
+    }
 
     private func main(_ f: @escaping () -> Void) { DispatchQueue.main.async(execute: f) }
 
