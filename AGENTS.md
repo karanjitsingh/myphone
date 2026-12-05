@@ -15,21 +15,42 @@ There are no automated tests. `"build/My Phone.app/Contents/MacOS/MyPhone" --tes
 
 Logs: `log stream --predicate 'subsystem == "local.myphone"'`. Never log notification text, clipboard contents or file names.
 
-The Java in `phone/` is already built into `phone/phone.jar` and `phone/share.apk`. To change it you need JDK 21 and r8, then `phone/build.sh` or `phone/share/build.sh`.
+### The phone side
+
+The Java in `phone/` is already built into `phone/phone.jar` (the helper and the small programs it runs) and `phone/share.apk` (the My Phone app on the phone). Rebuilding needs JDK 21 and r8, kept in the git-ignored `build-tools/`:
+
+```
+JAVA_HOME=$(echo $PWD/build-tools/jdk/*/Contents/Home) R8=$PWD/build-tools/r8.jar phone/build.sh
+JAVA_HOME=$(echo $PWD/build-tools/jdk/*/Contents/Home) R8=$PWD/build-tools/r8.jar phone/share/build.sh
+```
+
+After changing `phone/Agent.java`, raise `PhoneLink.version`; after changing the app, raise its `versionCode` in `phone/share/package.py` and `PhoneLink.appVersion`. My Phone then updates phones by itself, over the link if need be.
+
+## How it reaches the phone
+
+Wireless debugging stays off. `phone/Agent.java` is a small helper, started over adb (the cable, the first time) and running as the shell user until the phone restarts. It listens on Wi-Fi, accepts only this Mac's certificate over TLS, and speaks adb's own protocol inside. `src/PhoneLink.swift` gives the Mac's adb a local address, `127.0.0.1:47101`, and passes each connection to the phone, so the rest of the app sees an ordinary adb device.
+
+- Keys: the Mac's and the phone's are made on first use, kept in `~/Library/Application Support/local.myphone/link`, never in the keychain.
+- Speed: the Mac's adb runs with `ADB_BURST_MODE=1`, and the helper supports adb's delayed acks. Without both, every packet waits a Wi-Fi round trip.
+- Dead connections: TCP keepalive and `TCP_USER_TIMEOUT` end them within minutes, which also stops anything they started, such as scrcpy's sound capture.
+- After the phone restarts, the helper is gone. The My Phone app (`phone/share/src/Restart.java`) turns wireless debugging on for a few minutes, only on Wi-Fi networks the Mac has used; the Mac reconnects, starts the helper and turns it off again.
+- The My Phone app reaches the helper on `127.0.0.1` with a secret left in its own folder (apps may not connect to the shell's Unix sockets).
 
 ## Where things are
 
-- `src/main.swift`: launch, finding the phone, starting scrcpy, switching between USB and Wi-Fi
+- `src/main.swift`: launch, finding the phone, starting scrcpy (from a copy inside `~/Library/Caches/local.myphone/My Phone.app`, so it has the right name and icon), sleep and wake
+- `src/PhoneLink.swift`, `phone/Agent.java`: the encrypted link and the helper on the phone
 - `src/Setup.swift`: first-time setup. `Facts.step` decides which step shows.
-- `src/Companion.swift`: follows the phone window; pausing, locking, controls around the window
+- `src/Companion.swift`: follows the phone window; pausing, locking, the right-click menu
 - `src/Connection.swift`, `Bridge.swift`, `Warning.swift`: dropped connections and what's shown meanwhile
-- `src/StatusItem.swift`, `MenuPanel.swift`, `NavBar.swift`: menu bar, right-click menu, navigation bar
+- `src/StatusItem.swift`, `MenuPanel.swift`: menu bar menu and right-click menu
 - `src/Notifications.swift`, `AppIcons.swift`: the phone's notifications
 - `src/Calls.swift`, `CallAudio.swift`, `SoundDevices.swift`, `phone/Call.java`: phone calls
-- `src/Clipboard.swift`, `Drops.swift`, `Inbox.swift`, `phone/share/`: clipboard and files
-- `src/*.m`: built into `scroll.dylib`, which is loaded into scrcpy to change its window, gestures and keyboard
+- `src/Clipboard.swift`, `Drops.swift`, `Inbox.swift`: clipboard and files
+- `phone/share/`: the My Phone app on the phone (status, Reset, Reconnect, Send to Mac, restart recovery)
+- `src/*.m`: built into `scroll.dylib`, which is loaded into scrcpy. `window.m` draws the window buttons, the navigation bar and the overlay (asleep, passcode, paused) inside the phone window, and keeps the window the phone's shape; `scroll.m` handles gestures and keys.
 
-The app and the library inside scrcpy talk through notifications named `local.myphone.<name>.<scrcpy pid>`.
+The app and the library inside scrcpy talk through notifications named `local.myphone.<name>.<scrcpy pid>`, and a distributed notification for the overlay's text.
 
 ## Things to know
 
@@ -38,4 +59,4 @@ The app and the library inside scrcpy talk through notifications named `local.my
 - Anything from the phone that goes into a shell command must be checked first, as `Notifications.swift` does with package names.
 - `src/window.m` and freezing the last picture depend on scrcpy's internals. Check them after updating scrcpy; freezing is only on for 5.0.1.
 - scrcpy and adb are expected in `/opt/homebrew/bin`.
-- `signing.keychain-db` and `phone/share/share.keystore` are private and not in git. Never commit or share them. Without the first, macOS asks for permissions again; without the second, Send to Mac can't be updated, only reinstalled.
+- `signing.keychain-db` and `phone/share/share.keystore` are private and not in git. Never commit or share them. Without the first, macOS asks for permissions again; without the second, the phone app can't be updated, only reinstalled.
