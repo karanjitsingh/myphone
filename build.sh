@@ -42,8 +42,12 @@ fi
 
 if [ "${1:-}" = install ]; then
   pkill -x MyPhone || true
-  pkill -x scrcpy || true
-  while pgrep -x 'MyPhone|scrcpy' >/dev/null; do sleep 0.5; done
+  pkill -x 'scrcpy|My Phone' || true # the phone window
+  for i in {1..30}; do
+    pgrep -x 'MyPhone|scrcpy|My Phone' >/dev/null || break
+    [ $i -lt 30 ] || pkill -9 -x 'MyPhone|scrcpy|My Phone' || true # stuck
+    sleep 0.5
+  done
   # Delete first: overwriting a signed file in place makes macOS kill the app.
   rm -rf "$DEST"
   ditto "$APP" "$DEST"

@@ -37,6 +37,17 @@ func makeProcess(_ tool: String, _ args: [String]) -> Process {
     return p
 }
 
+// The Dock shows a program's file name, so the phone window runs from a copy of scrcpy called My Phone.
+func namedCopy() -> URL? {
+    let fm = FileManager.default, from = URL(fileURLWithPath: bin + "scrcpy").resolvingSymlinksInPath()
+    let folder = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("local.myphone")
+    let to = folder.appendingPathComponent("My Phone")
+    if fm.contentsEqual(atPath: from.path, andPath: to.path) { return to }
+    try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    try? fm.removeItem(at: to)
+    return (try? fm.copyItem(at: from, to: to)) == nil ? nil : to
+}
+
 func pkill(_ args: [String]) {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
@@ -211,6 +222,7 @@ func start(_ resume: Resume? = nil) {
         }
         if !viewOnly, resume?.paused != true, UserDefaults.standard.bool(forKey: "screenOff") { args += ["--turn-screen-off"] }
         let p = makeProcess("scrcpy", args)
+        if let c = namedCopy() { p.executableURL = c }
         if let icons = Bundle.main.resourcePath { p.environment?["SCRCPY_ICON_DIR"] = icons + "/icons" }
         if let lib = Bundle.main.path(forResource: "scroll", ofType: "dylib") {
             p.environment?["DYLD_INSERT_LIBRARIES"] = lib

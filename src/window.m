@@ -1,6 +1,5 @@
 // Loaded into scrcpy: no title bar, rounded corners, and traffic lights that float above the phone.
 #import <AppKit/AppKit.h>
-#import <dlfcn.h>
 #import <objc/runtime.h>
 #include <notify.h>
 
@@ -201,21 +200,9 @@ void dressWindow(NSWindow *w) {
     });
 }
 
-// Shows as My Phone in the Dock and menu bar, not scrcpy. There's no public way to do this for the Dock.
-static void setName(void) {
-    CFTypeRef (*app)(void) = dlsym(RTLD_DEFAULT, "_LSGetCurrentApplicationASN");
-    OSStatus (*set)(int, CFTypeRef, CFStringRef, CFStringRef, CFDictionaryRef *) = dlsym(RTLD_DEFAULT, "_LSSetApplicationInformationItem");
-    CFStringRef *key = dlsym(RTLD_DEFAULT, "_kLSDisplayNameKey");
-    if (app && set && key && app()) set(-2, app(), *key, CFSTR("My Phone"), NULL); // -2 is this login session
-}
-
 __attribute__((constructor)) static void setupWindow(void) {
     Class c = objc_getClass("SDL3Window");
     if (!c) return;
-    NSMutableDictionary *info = (NSMutableDictionary *)NSBundle.mainBundle.infoDictionary;
-    if ([info isKindOfClass:NSMutableDictionary.class]) info[@"CFBundleName"] = @"My Phone";
-    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil queue:nil
-                                                usingBlock:^(NSNotification *n) { setName(); }];
     SEL i = @selector(initWithContentRect:styleMask:backing:defer:screen:), s = @selector(setStyleMask:);
     Method mi = class_getInstanceMethod(c, i), ms = class_getInstanceMethod(c, s);
     oldInit = (Init)method_getImplementation(mi);
