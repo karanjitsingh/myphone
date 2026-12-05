@@ -68,10 +68,11 @@ struct SoundChoice: Identifiable {
 final class SoundMenu: NSObject {
     static let shared = SoundMenu()
 
-    func open() {
+    func open(_ kinds: [Bool] = [true, false]) { // true for microphones, false for speakers
         let menu = NSMenu()
-        for input in [true, false] {
-            if !input { menu.addItem(.separator()) }
+        menu.appearance = NSAppearance(named: .darkAqua)
+        for input in kinds {
+            if menu.items.count > 0 { menu.addItem(.separator()) }
             menu.addItem(.sectionHeader(title: input ? "Microphone" : "Speaker"))
             for c in SoundChoice.all(input: input) {
                 let i = NSMenuItem(title: c.title, action: #selector(pick(_:)), keyEquivalent: "")

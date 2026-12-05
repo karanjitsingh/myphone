@@ -5,8 +5,9 @@ final class StatusModel: ObservableObject {
     @Published var open = false
     @Published var notify = true
     @Published var calls = false
-    @Published var sound: [SoundChoice]? // shown while picking
-    var onRetry = {}, onOpen = {}, onNotify = {}, onCalls = {}, onSound = {}, onQuit = {}
+    @Published var microphone = ""
+    @Published var speaker = ""
+    var onRetry = {}, onOpen = {}, onNotify = {}, onCalls = {}, onSound: (Bool) -> Void = { _ in }, onQuit = {}
 }
 
 struct StatusView: View {
@@ -32,13 +33,11 @@ struct StatusView: View {
             }
             Row(icon: "bell.fill", title: "Notifications", on: model.notify, color: .pink, action: model.onNotify)
             Row(icon: "phone.fill", title: "Calls on this Mac", on: model.calls, color: .green, action: model.onCalls)
-            if model.calls {
-                Row(icon: "mic.fill", title: "Microphone and speaker", on: nil, color: .orange, action: model.onSound)
-                if let s = model.sound {
-                    choices("Microphone", s.filter { $0.key == "microphone" })
-                    choices("Speaker", s.filter { $0.key == "speaker" })
-                }
+            Group {
+                Row(icon: "mic.fill", title: "Microphone", on: nil, color: .orange, value: model.microphone) { model.onSound(true) }
+                Row(icon: "speaker.wave.2.fill", title: "Speaker", on: nil, color: .orange, value: model.speaker) { model.onSound(false) }
             }
+            .disabled(!model.calls).opacity(model.calls ? 1 : 0.4)
             Row(icon: "power", title: "Quit", on: nil, color: .gray, action: model.onQuit)
         }
         .padding(12)
@@ -48,30 +47,10 @@ struct StatusView: View {
 }
 
 // The menu bar icon. The app lives here, whether or not the phone window is open.
-extension StatusView {
-    private func choices(_ title: String, _ list: [SoundChoice]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(.system(size: 11, weight: .semibold)).foregroundColor(.white.opacity(0.5)).padding(.leading, 24).padding(.vertical, 3)
-            ForEach(list) { c in
-                Button { c.pick(); model.sound = SoundChoice.all(input: true) + SoundChoice.all(input: false) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).opacity(c.on ? 1 : 0).frame(width: 18)
-                        Text(c.title).font(.system(size: 12)).lineLimit(1).truncationMode(.tail)
-                        Spacer(minLength: 0)
-                    }
-                    .foregroundColor(.white).frame(height: 24).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 4)
-    }
-}
-
 final class StatusItem: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let model = StatusModel()
-    private let badge = NSImageView()
+    private let badge = NSImageView(), callBadge = NSImageView()
     private lazy var panel = MenuPanel(StatusView(model: model))
 
     override init() {
@@ -87,7 +66,13 @@ final class StatusItem: NSObject {
             badge.frame = NSRect(x: b.bounds.midX + 1, y: b.isFlipped ? b.bounds.midY : b.bounds.midY - 11, width: 11, height: 11)
             badge.isHidden = true
             b.addSubview(badge)
+            callBadge.image = NSImage(systemSymbolName: "phone.circle.fill", accessibilityDescription: "On a call")?
+                .withSymbolConfiguration(.init(pointSize: 10, weight: .bold).applying(.init(paletteColors: [.white, .systemGreen])))
+            callBadge.frame = badge.frame.insetBy(dx: -1, dy: -1)
+            callBadge.isHidden = true
+            b.addSubview(callBadge)
         }
+        Calls.shared.onChange = { [weak self] on in self?.callBadge.isHidden = !on }
         Trouble.shared.onChange = { [weak self] in
             let p = Trouble.shared.problem
             self?.badge.isHidden = p == nil
@@ -107,14 +92,24 @@ final class StatusItem: NSObject {
             UserDefaults.standard.set(on, forKey: "calls")
             self?.model.calls = on
             if on { Calls.askForMicrophone(); PhoneNotifications.shared.findCall() }
-            DispatchQueue.main.async { self?.panel.fit() }
         }
-        model.onSound = { [weak self] in
-            guard let self = self else { return }
-            self.model.sound = self.model.sound == nil ? SoundChoice.all(input: true) + SoundChoice.all(input: false) : nil
-            DispatchQueue.main.async { self.panel.fit() }
+        model.onSound = { [weak self] input in
+            self?.panel.held = true // stays open behind the list
+            SoundMenu.shared.open(input ? [true] : [false])
+            self?.panel.held = false
+            self?.showSound()
         }
         model.onQuit = { NSApp.terminate(nil) }
+    }
+
+    private func showSound() {
+        let name = { (input: Bool) -> String in
+            let c = SoundChoice.all(input: input).first { $0.on }
+            guard let t = c?.title, c?.uid.isEmpty == false else { return "Default" }
+            return t.replacingOccurrences(of: " (Microphone|Speakers?)$", with: "", options: .regularExpression) // the row says which
+        }
+        model.microphone = name(true)
+        model.speaker = name(false)
     }
 
     @objc private func clicked() {
@@ -123,7 +118,7 @@ final class StatusItem: NSObject {
         model.open = mirror?.isRunning == true && Trouble.shared.frozen == nil
         model.notify = UserDefaults.standard.bool(forKey: "notify")
         model.calls = UserDefaults.standard.bool(forKey: "calls")
-        model.sound = nil
+        showSound()
         let f = item.button?.window?.frame ?? .zero
         panel.open(topLeft: NSPoint(x: f.midX - 125, y: f.minY - 4))
     }

@@ -35,6 +35,7 @@ struct Row: View {
     let icon: String, title: String
     let on: Bool? // nil for a plain button
     let color: Color
+    var value: String? // the current choice, for rows that open a list
     let action: () -> Void
     @StateObject private var hover = Hover()
 
@@ -46,10 +47,15 @@ struct Row: View {
                     .foregroundColor(.white)
                     .frame(width: 30, height: 30)
                     .background(Circle().fill(on == false ? Color.white.opacity(0.16) : color))
-                Text(title).font(.system(size: 13, weight: .medium)).foregroundColor(.white)
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundColor(.white).fixedSize()
                 Spacer(minLength: 0)
                 if let on = on {
                     Switch(on: on, color: color)
+                }
+                if let v = value {
+                    Text(v).font(.system(size: 12)).foregroundColor(.white.opacity(0.6)).lineLimit(1).truncationMode(.tail)
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundColor(.white.opacity(0.6))
+                        .padding(.leading, -5)
                 }
             }
             .padding(.horizontal, 8).padding(.vertical, 5)
@@ -121,6 +127,7 @@ final class MenuPanel {
     private let host: NSView
     private var monitors: [Any] = []
     private var closedAt = Date.distantPast
+    var held = false // a list opened from the panel is up
     var justClosed: Bool { Date().timeIntervalSince(closedAt) < 0.3 }
 
     init<V: View>(_ view: V) {
@@ -174,10 +181,10 @@ final class MenuPanel {
         let opened = ProcessInfo.processInfo.systemUptime
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let g = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] e in
-            if e.timestamp > opened { self?.close() }
+            if e.timestamp > opened, self?.held != true { self?.close() }
         }) { monitors.append(g) }
         if let l = NSEvent.addLocalMonitorForEvents(matching: clicks.union(.keyDown), handler: { [weak self] e in
-            guard let self = self else { return e }
+            guard let self = self, !self.held else { return e }
             if e.type == .keyDown {
                 if e.keyCode == 53 { self.close(); return nil }
             } else if e.window !== self.panel { self.close() }

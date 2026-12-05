@@ -82,6 +82,7 @@ final class Calls {
     static let shared = Calls()
     let model = CallModel()
     private var helper: Process?
+    var onChange: (Bool) -> Void = { _ in } // whether there is a call
     private var input: Pipe?
     private var buffer = Data()
     private var audio: CallAudio?
@@ -171,6 +172,7 @@ final class Calls {
 
     private func changed(_ state: String) {
         logger.notice("call is \(state, privacy: .public)")
+        onChange(state != "idle")
         switch state {
         case "ringing":
             model.phase = .ringing
@@ -227,6 +229,7 @@ final class Calls {
         if let h = helper, h.isRunning { h.terminate() }
         helper = nil
         panel?.orderOut(nil)
+        onChange(false)
     }
 
     private func tell(_ command: String) { write("C", Data(command.utf8)) }
