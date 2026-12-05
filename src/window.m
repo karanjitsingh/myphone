@@ -282,11 +282,13 @@ static void tell(const char *what) {
     _detail.font = [NSFont systemFontOfSize:14];
     _detail.alignment = NSTextAlignmentCenter;
     _detail.selectable = NO;
+    _detail.preferredMaxLayoutWidth = 240; // wrap instead of growing past the window
     _lock = [NSButton buttonWithTitle:@" Lock phone" image:[NSImage imageWithSystemSymbolName:@"lock.fill" accessibilityDescription:nil]
                                target:self action:@selector(lockPressed)];
     _lock.attributedTitle = [[NSAttributedString alloc] initWithString:@" Lock phone" attributes:@{
         NSForegroundColorAttributeName: NSColor.whiteColor, NSFontAttributeName: [NSFont systemFontOfSize:14 weight:NSFontWeightMedium]}];
     _lock.imagePosition = NSImageLeading;
+    _lock.imageHugsTitle = YES; // icon beside the words, not at the edge
     _lock.contentTintColor = NSColor.whiteColor;
     _lock.bordered = NO;
     _lock.wantsLayer = YES;
@@ -302,6 +304,8 @@ static void tell(const char *what) {
         [stack.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
         [stack.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
         [_detail.widthAnchor constraintLessThanOrEqualToConstant:240],
+        [_detail.widthAnchor constraintLessThanOrEqualToAnchor:self.widthAnchor constant:-48],
+        [_title.widthAnchor constraintLessThanOrEqualToAnchor:self.widthAnchor constant:-32],
         [_lock.widthAnchor constraintEqualToConstant:140],
         [_lock.heightAnchor constraintEqualToConstant:36]]];
     return self;
