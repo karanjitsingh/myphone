@@ -57,8 +57,10 @@ final class PhoneNotifications: NSObject, UNUserNotificationCenterDelegate {
                 if let s = ready.map({ $0[0] }).min(by: { rank($0) < rank($1) }) {
                     misses = 0
                     listen(s)
+                    Reach.shared.set(false)
                     Thread.sleep(forTimeInterval: 1)
                 } else {
+                    Reach.shared.set(false)
                     misses += 1
                     if misses % 4 == 1, PhoneLink.keep { PhoneLink.connect() }
                     if misses % 4 == 0, let id = phone {
@@ -86,6 +88,7 @@ final class PhoneNotifications: NSObject, UNUserNotificationCenterDelegate {
         guard (try? p.run()) != nil else { return }
         stream = p
         logger.notice("listening for notifications")
+        Reach.shared.set(true)
         Inbox.collect(serial) // anything shared while the Mac was away
         if !PhoneLink.isLink(serial) { DispatchQueue.global().async { PhoneLink.start(serial) } } // so the phone can be reached without it
         else {
