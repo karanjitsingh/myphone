@@ -62,11 +62,35 @@ struct StatusView: View {
     }
 }
 
+// Whether the phone answers, as the background listener and the menu last found. Says it's gone only after a few
+// seconds, so reconnecting (the helper updating, a switch to the cable) doesn't flash the badge.
+final class Reach {
+    static let shared = Reach()
+    private(set) var gone = false
+    private var connected = true, round = 0
+    var onChange = {}
+
+    func set(_ c: Bool) {
+        DispatchQueue.main.async { [self] in
+            guard c != connected else { return }
+            connected = c
+            round += 1
+            let r = round
+            if c { gone = false; onChange(); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [self] in
+                guard r == round else { return }
+                gone = true
+                onChange()
+            }
+        }
+    }
+}
+
 // The menu bar icon. The app lives here, whether or not the phone window is open.
 final class StatusItem: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let model = StatusModel()
-    private let badge = NSImageView(), callBadge = NSImageView()
+    private let badge = NSImageView(), callBadge = NSImageView(), lookingBadge = NSImageView()
     private lazy var panel = MenuPanel(StatusView(model: model))
 
     override init() {
@@ -82,6 +106,11 @@ final class StatusItem: NSObject {
             badge.frame = NSRect(x: b.bounds.midX + 1, y: b.isFlipped ? b.bounds.midY : b.bounds.midY - 11, width: 11, height: 11)
             badge.isHidden = true
             b.addSubview(badge)
+            lookingBadge.image = NSImage(systemSymbolName: "ellipsis.circle.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 10, weight: .bold).applying(.init(paletteColors: [.white, .systemGray])))
+            lookingBadge.frame = badge.frame.insetBy(dx: -1, dy: -1)
+            lookingBadge.isHidden = true
+            b.addSubview(lookingBadge)
             callBadge.image = NSImage(systemSymbolName: "phone.circle.fill", accessibilityDescription: "On a call")?
                 .withSymbolConfiguration(.init(pointSize: 10, weight: .bold).applying(.init(paletteColors: [.white, .systemGreen])))
             callBadge.frame = badge.frame.insetBy(dx: -1, dy: -1)
@@ -90,12 +119,10 @@ final class StatusItem: NSObject {
         }
         Calls.shared.onChange = { [weak self] on in self?.callBadge.isHidden = !on }
         Trouble.shared.onChange = { [weak self] in
-            let p = Trouble.shared.problem
-            self?.badge.isHidden = p == nil
-            self?.item.button?.toolTip = p?.title
-            self?.item.button?.setAccessibilityLabel(p.map { "My Phone: " + $0.title } ?? "My Phone")
+            self?.showBadge()
             DispatchQueue.main.async { self?.panel.fit() }
         }
+        Reach.shared.onChange = { [weak self] in self?.showBadge() }
         model.onRetry = { [weak self] in self?.panel.close(); Trouble.shared.retry() }
         model.onOpen = { [weak self] in self?.panel.close(); openPhone() }
         model.onSetup = { [weak self] in self?.panel.close(); Setup.shared.show() }
@@ -107,6 +134,7 @@ final class StatusItem: NSObject {
             let on = !PhoneLink.keep
             UserDefaults.standard.set(on, forKey: "keepConnected")
             self?.model.keep = on
+            self?.showBadge()
             // Off: the phone is reached only while its window is open.
             DispatchQueue.global().async { if on { PhoneLink.connect() } else if mirror?.isRunning != true { PhoneLink.disconnect() } }
         }
@@ -128,6 +156,17 @@ final class StatusItem: NSObject {
             self?.showSound()
         }
         model.onQuit = { NSApp.terminate(nil) }
+    }
+
+    // A problem opening the phone, or, while it should stay connected, still looking for it.
+    private func showBadge() {
+        let problem = Trouble.shared.problem?.title
+        let looking = problem == nil && Reach.shared.gone && PhoneLink.keep
+        let title = problem ?? (looking ? "Looking for your phone" : nil)
+        badge.isHidden = problem == nil
+        lookingBadge.isHidden = !looking
+        item.button?.toolTip = title
+        item.button?.setAccessibilityLabel(title.map { "My Phone: " + $0 } ?? "My Phone")
     }
 
     private func showSound() {
@@ -162,6 +201,7 @@ final class StatusItem: NSObject {
                 guard mine == checks else { return }
                 model.status = status
                 model.reachable = ok
+                Reach.shared.set(ok)
             }
         }
     }
