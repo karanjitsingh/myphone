@@ -37,9 +37,78 @@ static void lift(void) {
     down = tracking = NO;
 }
 
+// A mouse wheel moves a finger too: it goes down at the pointer once the wheel has moved it a little (so it's never a
+// tap), follows the wheel, and lifts once the wheel has been still for a moment. Lifting only after a pause means Android
+// sees a finger at rest, so the page doesn't glide on. At the screen's edge the finger lifts and starts again.
+// Wheels report either points (smooth scrolling, as with Logi Options+) or lines (notches), and no gesture phases.
+static int wheelRound;
+static BOOL wheeling, lifting;
+static NSPoint pending; // turned while lifting at an edge
+
+static void wheelStart(NSWindow *w) {
+    size = w.contentView.bounds.size;
+    NSPoint p = [w convertPointFromScreen:NSEvent.mouseLocation];
+    start.x = fmin(fmax(p.x, size.width * 0.15), size.width * 0.85);
+    start.y = fmin(fmax(size.height - p.y, size.height * 0.15), size.height * 0.85);
+    moved = NSZeroPoint;
+    down = NO;
+    wheeling = YES;
+}
+
+static void wheelMove(NSPoint d);
+
+static void wheelLiftLater(double seconds) {
+    int mine = ++wheelRound;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (mine != wheelRound || !wheeling) return;
+        lift();
+        wheeling = lifting = NO;
+        NSPoint d = pending;
+        pending = NSZeroPoint;
+        NSWindow *w = NSApp.keyWindow ?: NSApp.windows.firstObject;
+        if (w && hypot(d.x, d.y) >= 1) { wheelStart(w); wheelMove(d); } // carry on from the starting point
+    });
+}
+
+static void wheelMove(NSPoint d) {
+    NSPoint next = NSMakePoint(moved.x + d.x, moved.y + d.y);
+    double x = start.x + next.x, y = start.y + next.y;
+    double cx = fmin(fmax(x, size.width * 0.05), size.width * 0.95), cy = fmin(fmax(y, size.height * 0.04), size.height * 0.96);
+    BOOL edge = cx != x || cy != y;
+    if (edge) {
+        pending = NSMakePoint(x - cx, y - cy);
+        next = NSMakePoint(cx - start.x, cy - start.y);
+    }
+    moved = next;
+    if (!down && hypot(moved.x, moved.y) >= 12) { // real movement first, so it never counts as a tap
+        NSPoint m = moved;
+        moved = NSZeroPoint;
+        touch(SDL_EVENT_FINGER_DOWN);
+        down = YES;
+        moved = m;
+    }
+    if (down) touch(SDL_EVENT_FINGER_MOTION);
+    if (edge) lifting = YES;
+    wheelLiftLater(edge ? 0.08 : 0.15);
+}
+
+static void wheel(NSEvent *e) {
+    if (tracking) return; // a trackpad gesture is under way
+    double k = e.hasPreciseScrollingDeltas ? 1 : 30; // a notch is a line; make it a short swipe
+    NSPoint d = NSMakePoint(e.scrollingDeltaX * k * speed, e.scrollingDeltaY * k * speed);
+    if (d.x == 0 && d.y == 0) return;
+    if (lifting) { pending.x += d.x; pending.y += d.y; return; } // keep what comes while lifting at an edge
+    NSWindow *w = e.window ?: NSApp.windows.firstObject;
+    if (!w || w.contentView.bounds.size.width < 1) return;
+    if (!wheeling) wheelStart(w);
+    wheelMove(d);
+}
+
 static void scroll(id self, SEL cmd, NSEvent *e) {
-    if (!e.hasPreciseScrollingDeltas) { original(self, cmd, e); return; } // ordinary mouse wheel
+    // Wheels: no gesture phases. Trackpads and Magic Mouse: phases, handled below.
+    if (!e.hasPreciseScrollingDeltas || (e.phase == NSEventPhaseNone && e.momentumPhase == NSEventPhaseNone)) { wheel(e); return; }
     if (e.momentumPhase != NSEventPhaseNone) return; // the phone does its own gliding
+    if (wheeling) { wheelRound++; lift(); wheeling = lifting = NO; pending = NSZeroPoint; }
     if (e.phase & NSEventPhaseBegan) {
         lift();
         NSWindow *w = e.window ?: NSApp.windows.firstObject;
