@@ -8,7 +8,9 @@ final class BridgeModel: ObservableObject {
     @Published var link: Link
     @Published var done = false
     @Published var problem: Problem?
+    var opening = false // shown while the phone window opens, not over one
     var onRetry = {}
+    var onClose = {}
     init(_ link: Link) { self.link = link }
 }
 
@@ -20,7 +22,7 @@ struct BridgeView: View {
         switch (model.link, model.done) {
         case (.cable, false): return "Switching to cable"
         case (.wifi, false): return "Switching to Wi-Fi"
-        case (.searching, _): return "Reconnecting"
+        case (.searching, _): return model.opening ? "Looking for your phone" : "Reconnecting"
         case (.cable, true): return "Connected by cable"
         case (.wifi, true): return "Connected by Wi-Fi"
         }
@@ -51,6 +53,17 @@ struct BridgeView: View {
                 .foregroundColor(.white) }
             }
             .frame(width: g.size.width, height: g.size.height)
+            .overlay(alignment: .topLeading) {
+                if model.opening {
+                    Button(action: model.onClose) {
+                        Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundColor(.white)
+                            .frame(width: 26, height: 26).background(Circle().fill(Color.white.opacity(0.18)))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(12)
+                }
+            }
         }
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .animation(.spring(response: 0.4, dampingFraction: 0.7), value: model.done)
@@ -162,6 +175,35 @@ final class Bridge {
             self.panel.order(.above, relativeTo: w.number)
         }
         follow?.fire()
+    }
+
+    // Shown on its own while the phone window opens, where it will appear. It can be moved and closed.
+    static func opening(at frame: NSRect, close: @escaping () -> Void) -> Bridge {
+        let b = Bridge(frame: frame, link: .searching, inFront: false, above: nil)
+        b.model.opening = true
+        b.model.onClose = close
+        b.panel.isMovableByWindowBackground = true
+        b.panel.becomesKeyOnlyIfNeeded = true
+        return b
+    }
+
+    var frame: NSRect { panel.frame }
+
+    // The phone couldn't be opened: say why, with a way to try again.
+    func fail(_ p: Problem, retry: @escaping () -> Void) {
+        model.onRetry = retry
+        model.problem = p
+    }
+
+    // Fades out once the phone window is on screen.
+    func closeWhenShown(_ pid: pid_t, waited: Double = 0) {
+        guard waited < 30 else { close(); return }
+        if windowOf(pid) != nil || mirror?.processIdentifier != pid {
+            fade(to: 0, 0.25)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.close() }
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.closeWhenShown(pid, waited: waited + 0.1) }
     }
 
     // Trying again after a warning.

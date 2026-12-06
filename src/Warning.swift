@@ -32,6 +32,7 @@ final class Trouble: ObservableObject {
         } else {
             bridge?.close()
             bridge = nil
+            opening?.fail(p) { Trouble.shared.retry() }
         }
         onChange()
         round += 1
@@ -52,6 +53,7 @@ final class Trouble: ObservableObject {
         retrying = problem != nil
         round += 1
         onChange()
+        opening?.search()
         guard var r = frozen, let old = r.old, old.isRunning else { frozen = nil; start(); return }
         frozen = nil
         switching = true

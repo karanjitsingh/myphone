@@ -32,7 +32,7 @@ Wireless debugging stays off. `phone/Agent.java` is a small helper, started over
 
 - Keys: the Mac's and the phone's are made on first use, kept in `~/Library/Application Support/local.myphone/link`, never in the keychain.
 - Speed: the Mac's adb runs with `ADB_BURST_MODE=1`, and the helper supports adb's delayed acks. Without both, every packet waits a Wi-Fi round trip.
-- Dead connections: TCP keepalive and `TCP_USER_TIMEOUT` end them within minutes, which also stops anything they started, such as scrcpy's sound capture.
+- Dead connections: TCP keepalive and `TCP_USER_TIMEOUT` end them within minutes, which also stops anything they started, such as scrcpy's sound capture. While the My Phone app is open, it asks the helper for status every few seconds, and the helper checks its connections then: at once if the phone has left the network, else with keepalive probes every 2 seconds.
 - After the phone restarts, the helper is gone. The My Phone app (`phone/share/src/Restart.java`) turns wireless debugging on for a few minutes, only on Wi-Fi networks the Mac has used; the Mac reconnects, starts the helper and turns it off again.
 - The helper needs USB debugging on: with it off, adbd runs only for wireless debugging, and turning that off ends the helper. So neither side turns wireless debugging off then; the Mac turns USB debugging back on instead (restarting adbd, after which it starts the helper again).
 - The My Phone app reaches the helper on `127.0.0.1` with a secret left in its own folder (apps may not connect to the shell's Unix sockets).

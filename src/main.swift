@@ -141,6 +141,9 @@ func findPhone(_ phone: String?, avoid: String? = nil) -> (serial: String?, unau
         }
         unauthorized = devices.contains { $0[1] == "unauthorized" }
         if attempt == 2 { PhoneLink.connect() } // the phone was asked for, so connect even if Keep connected is off
+        // Nothing that could be the phone: no cable, the link not answering, no wireless debugging. Say so soon.
+        if attempt >= 10, !unauthorized, !devices.contains(where: { !PhoneLink.isLink($0[0]) || $0[1] != "offline" }),
+           !lines(["mdns", "services"]).contains(where: { $0.count >= 3 && $0[1].contains("_adb-tls-connect") }) { break }
         // adb normally reconnects to paired phones by itself; nudge it if not.
         if attempt >= 6 && attempt % 2 == 0 {
             for s in lines(["mdns", "services"]) where s.count >= 3 && s[1].contains("_adb-tls-connect") {
@@ -232,13 +235,30 @@ func bringForwardWhenShown(_ p: Process, waited: Double = 0) {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { bringForwardWhenShown(p, waited: waited + 0.1) }
 }
 
+var opening: Bridge? // "Looking for your phone", where the window will appear
+
 func openPhone() {
     if Setup.needed { Setup.shared.show(); return }
     if let p = mirror, p.isRunning, Trouble.shared.frozen == nil { bringForward(p); return }
     // Opening takes a few seconds. Take the focus now, while the click still counts, and pass it on once the window is up.
     NSApp.activate(ignoringOtherApps: true)
     focusAsked = Date()
+    if Trouble.shared.frozen == nil, opening == nil {
+        opening = Bridge.opening(at: phoneFrame()) { opening?.close(); opening = nil }
+    }
     Trouble.shared.retry()
+}
+
+// Where the phone window opens, in AppKit coordinates.
+func phoneFrame() -> NSRect {
+    guard let s = NSScreen.screens.first else { return .zero }
+    let saved = (UserDefaults.standard.string(forKey: "window") ?? "").split(separator: " ").compactMap { Int($0) }.map { CGFloat($0) }
+    if saved.count == 4 {
+        let r = NSRect(x: saved[0], y: s.frame.height - saved[1] - saved[3], width: saved[2], height: saved[3])
+        if NSScreen.screens.contains(where: { $0.frame.contains(NSPoint(x: r.midX, y: r.maxY - 10)) }) { return r }
+    }
+    let v = s.visibleFrame, h = v.height - NavBar.lights - NavBar.height - NavBar.gap * 2
+    return NSRect(x: v.midX - h * 0.23, y: v.maxY - NavBar.lights - h, width: h * 0.46, height: h)
 }
 
 func start(_ resume: Resume? = nil) {
@@ -262,7 +282,7 @@ func start(_ resume: Resume? = nil) {
             if found.unauthorized {
                 warn("Approve this Mac on your phone", "Unlock your phone and tap Allow on the USB debugging prompt. If there's no prompt, unplug the cable and plug it back in.", resume)
             } else {
-                warn("Can't find your phone", "Make sure it's on the same Wi-Fi as this Mac. If it restarted, plug it in with a cable once.", resume)
+                warn("Can't reach your phone", "Make sure your phone is on and on the same Wi-Fi as this Mac. If it restarted, open My Phone on the phone and tap Reconnect, or plug it in.", resume)
             }
             return
         }
@@ -313,6 +333,7 @@ func start(_ resume: Resume? = nil) {
             companion?.begin(paused: resume?.paused ?? false)
             watcher = ConnectionWatcher(serial: serial, phone: phone, pid: p.processIdentifier) { switchConnection($0, from: serial, phone: phone) }
             Trouble.shared.clear(whenOpen: p)
+            if let o = opening { opening = nil; o.closeWhenShown(p.processIdentifier) }
             if Date().timeIntervalSince(focusAsked) < 30 { // asked for, not reopening by itself
                 focusAsked = .distantPast
                 bringForwardWhenShown(p)
