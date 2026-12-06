@@ -4,8 +4,11 @@ import Foundation
 // come and go: while it runs, the phone is silent and the Mac plays its sound; once it stops, the phone plays again.
 // By itself it plays while the phone is used on the Mac (the window open and not paused) and no call is on the Mac.
 // Moving it by hand (the menus, or the My Phone app on the phone) holds until the window pauses, continues or closes.
+// OFF for now: two scrcpy sessions at once over the encrypted link fail (each breaks the other while connecting),
+// so the phone window carries the sound again, and this does nothing until the link handles that.
 final class MacSound {
     static let shared = MacSound()
+    static let enabled = false
     enum Choice { case auto, phone, mac }
     private var choice = Choice.auto
     private var process: Process?
@@ -14,10 +17,11 @@ final class MacSound {
     var onChange = {}
 
     var playing: Bool { process?.isRunning == true }
-    var available: Bool { mirror?.isRunning == true && companion != nil && !viewOnly }
+    var available: Bool { MacSound.enabled && mirror?.isRunning == true && companion != nil && !viewOnly }
 
     // Call on the main thread whenever something it depends on changes.
     func update() {
+        guard MacSound.enabled else { return }
         let want: Bool
         switch choice {
         case .phone: want = false
@@ -57,8 +61,8 @@ final class MacSound {
         var args = ["--serial", serial, "--no-video", "--no-control", "--no-window", "--audio-source=output"]
         if PhoneLink.isLink(serial) { args.append("--force-adb-forward") } // the link has no "adb reverse"
         let p = makeProcess("scrcpy", args)
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
+        p.standardOutput = scrcpyLog()
+        p.standardError = p.standardOutput
         p.terminationHandler = { [weak self] p in
             DispatchQueue.main.async {
                 guard let self = self, self.process === p else { return } // stopped on purpose

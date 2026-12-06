@@ -24,7 +24,7 @@ class Ref(int): pass
 ICON, TRANSLUCENT = Ref(0x7f010000), Ref(0x01030010)
 
 def el(tag, attrs=None, *kids): return tag, attrs or {}, kids
-manifest = el('manifest', {'package': 'local.myphone.share', 'versionCode': 10, 'versionName': '10.0'},
+manifest = el('manifest', {'package': 'local.myphone.share', 'versionCode': 11, 'versionName': '11.0'},
     el('uses-sdk', {'minSdkVersion': 30, 'targetSdkVersion': 36}),
     el('uses-permission', {'name': 'android.permission.RECEIVE_BOOT_COMPLETED'}),
     el('uses-permission', {'name': 'android.permission.ACCESS_NETWORK_STATE'}),

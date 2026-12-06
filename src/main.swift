@@ -25,6 +25,18 @@ struct Resume {
     var avoid: String? // the connection that just dropped
 }
 
+// scrcpy's own messages, for finding out why a session ended: ~/Library/Logs/My Phone/scrcpy.log
+func scrcpyLog() -> FileHandle {
+    let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/My Phone")
+    let url = dir.appendingPathComponent("scrcpy.log")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    if let a = try? FileManager.default.attributesOfItem(atPath: url.path), (a[.size] as? Int ?? 0) > 2_000_000 { try? FileManager.default.removeItem(at: url) }
+    if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
+    guard let h = try? FileHandle(forWritingTo: url) else { return FileHandle.nullDevice }
+    h.seekToEndOfFile()
+    return h
+}
+
 func makeProcess(_ tool: String, _ args: [String]) -> Process {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: bin + tool)
@@ -291,7 +303,7 @@ func start(_ resume: Resume? = nil) {
         if !phone.isEmpty { UserDefaults.standard.set(phone, forKey: "phone") }
         var args = ["--serial", serial, "--window-title", "My Phone",
                     "--shortcut-mod=lalt,lsuper,rsuper", "--max-size=1920", "--max-fps=60", "--video-bit-rate=6M"]
-        args += viewOnly ? ["--no-control", "--no-audio", "--no-power-on"] : ["--keyboard=uhid", "--no-audio"] // sound: MacSound
+        args += viewOnly ? ["--no-control", "--no-audio", "--no-power-on"] : ["--keyboard=uhid"] // the window carries the sound; see MacSound
         if PhoneLink.isLink(serial) { args += ["--force-adb-forward"] } // the link has no "adb reverse"
         DispatchQueue.main.sync {
             // Leave room under the window for the navigation bar.
@@ -309,6 +321,8 @@ func start(_ resume: Resume? = nil) {
         }
         if !viewOnly, resume?.paused != true, UserDefaults.standard.bool(forKey: "screenOff") { args += ["--turn-screen-off"] }
         let p = makeProcess("scrcpy", args)
+        p.standardOutput = scrcpyLog()
+        p.standardError = p.standardOutput
         if let c = namedCopy() { p.executableURL = c }
         if let icons = Bundle.main.resourcePath { p.environment?["SCRCPY_ICON_DIR"] = icons + "/icons" }
         if let lib = Bundle.main.path(forResource: "scroll", ofType: "dylib") {

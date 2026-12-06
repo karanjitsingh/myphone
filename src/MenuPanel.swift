@@ -20,7 +20,9 @@ struct MenuView: View {
         VStack(spacing: 6) {
             VolumeSlider(value: model.volume ?? 0, ready: model.volume != nil) { model.volume = $0; model.onVolume($0) }
                 .padding(.bottom, 4)
-            Row(icon: "speaker.wave.2.fill", title: "Sound on Mac", on: model.macSound, color: .indigo, action: model.onMacSound)
+            if MacSound.enabled {
+                Row(icon: "speaker.wave.2.fill", title: "Sound on Mac", on: model.macSound, color: .indigo, action: model.onMacSound)
+            }
             Row(icon: "dock.rectangle", title: "Navigation bar", on: model.navBar, color: .blue, action: model.onNavBar)
             Row(icon: "sun.max.fill", title: "Keep awake", on: model.awake, color: .orange, action: model.onAwake)
             Row(icon: "iphone.slash", title: "Phone screen off", on: model.screenOff, color: .indigo, action: model.onScreenOff)

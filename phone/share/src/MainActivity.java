@@ -150,7 +150,7 @@ public class MainActivity extends Activity {
         boolean running = answer != null, connected = running && !answer.contains("connected=0"), mirroring = running && answer.contains("mirroring=1");
         boolean onMac = running && answer.contains("sound=mac");
         String c = !running || answer.contains("call=none") || !answer.contains("call=") ? "none" : answer.contains("call=mac") ? "mac" : "phone";
-        show(soundRow, connected && mirroring);
+        show(soundRow, false); // off until the Mac can move the sound (see MacSound.swift)
         pick(soundPhone, soundMac, onMac);
         show(callRow, connected && !c.equals("none"));
         pick(callPhone, callMac, c.equals("mac"));
