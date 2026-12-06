@@ -191,9 +191,9 @@ enum PhoneLink {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         tcp.enableKeepalive = true
-        tcp.keepaliveIdle = 60
-        tcp.keepaliveInterval = 60
-        tcp.keepaliveCount = 4
+        tcp.keepaliveIdle = 30 // a phone that left the Wi-Fi can't say goodbye; notice within about a minute
+        tcp.keepaliveInterval = 10
+        tcp.keepaliveCount = 3
         tcp.connectionTimeout = 6
         return NWParameters(tls: tls, tcp: tcp)
     }
