@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Security
+import UserNotifications
 
 // Reaches the phone without wireless debugging, so Android never asks whether to trust a network.
 // A small program on the phone (phone/Agent.java), started over adb, listens on Wi-Fi for this Mac only.
@@ -51,7 +52,7 @@ enum PhoneLink {
 
     // The Send to Mac app starts wireless debugging after the phone restarts, so the program can be started again.
     // Keeps it up to date and lets it change that one setting.
-    static let appVersion = 7
+    static let appVersion = 8
 
     static func prepareApp(_ serial: String) {
         guard let apk = Bundle.main.path(forResource: "share", ofType: "apk") else { return }
@@ -74,10 +75,28 @@ enum PhoneLink {
     }
 
     // Once the link works, wireless debugging isn't needed, and leaving it on makes Android ask about every new network.
+    // With USB debugging off, Android's debugging service runs only for wireless debugging, and the
+    // helper ends with it. Then wireless debugging stays on, and the user is asked to turn USB debugging on.
     static func stopWirelessDebugging() {
-        guard lines(["-s", serial, "shell", "settings get global adb_wifi_enabled"]).first?.first == "1" else { return }
+        let s = lines(["-s", serial, "shell", "settings get global adb_wifi_enabled; settings get global adb_enabled"]).compactMap(\.first)
+        guard s.count == 2, s[0] == "1" else { return }
+        guard s[1] == "1" else {
+            logger.notice("link: USB debugging is off, leaving wireless debugging on")
+            warnUsbDebuggingOff()
+            return
+        }
         quiet(["-s", serial, "shell", "settings put global adb_wifi_enabled 0"])
         logger.notice("link: turned off wireless debugging")
+    }
+
+    private static var warned = false
+    private static func warnUsbDebuggingOff() {
+        guard !warned else { return }
+        warned = true
+        let c = UNMutableNotificationContent()
+        c.title = "Turn on USB debugging"
+        c.body = "My Phone needs USB debugging on, even without a cable. Until then, wireless debugging stays on and your phone may ask about new Wi-Fi networks. It's in Settings > Developer options."
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "usb-debugging", content: c, trigger: nil))
     }
 
     static func disconnect() {

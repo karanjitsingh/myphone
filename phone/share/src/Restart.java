@@ -32,6 +32,8 @@ public class Restart extends BroadcastReceiver {
     void handle(Context c, String action) throws Exception {
         if (action.endsWith(".OFF")) {
             if (prefs(c).getClass().getMethod("getBoolean", String.class, boolean.class).invoke(prefs(c), "turnedOn", false).equals(true)) {
+                // With USB debugging off, turning this off too would stop the helper on the phone.
+                if (setting(c, "adb_enabled") != 1) { Log.i(TAG, "USB debugging is off, leaving wireless debugging on"); return; }
                 setting(c, 0);
                 put(c, "turnedOn", false);
                 Log.i(TAG, "turned wireless debugging off again");
@@ -104,9 +106,11 @@ public class Restart extends BroadcastReceiver {
             .invoke(null, c, 0, i, flags);
     }
 
-    int setting(Context c) throws Exception {
+    int setting(Context c) throws Exception { return setting(c, "adb_wifi_enabled"); }
+
+    int setting(Context c, String name) throws Exception {
         return (Integer) Class.forName("android.provider.Settings$Global").getMethod("getInt", Class.forName("android.content.ContentResolver"), String.class, int.class)
-            .invoke(null, c.getContentResolver(), "adb_wifi_enabled", 0);
+            .invoke(null, c.getContentResolver(), name, 0);
     }
 
     void setting(Context c, int on) throws Exception {
