@@ -356,10 +356,16 @@ __attribute__((constructor)) static void setup(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         void (*set)(SDL_EventFilter, void *) = (void (*)(SDL_EventFilter, void *))dlsym(RTLD_DEFAULT, "SDL_SetEventFilter");
         if (set) set(filter, NULL);
+        bool (*again)(const char *, const char *, int) = (bool (*)(const char *, const char *, int))dlsym(RTLD_DEFAULT, "SDL_SetHintWithPriority");
+        if (again) again("SDL_MOUSE_FOCUS_CLICKTHROUGH", "0", 2); // in case starting SDL reset it; see below
         for (NSWindow *w in NSApp.windows) style(w);
     });
     for (NSNotificationName n in @[NSWindowDidBecomeKeyNotification, NSWindowDidChangeOcclusionStateNotification])
         [NSNotificationCenter.defaultCenter addObserverForName:n object:nil queue:nil usingBlock:^(NSNotification *x) { style(x.object); }];
+    // scrcpy lets the click that brings its window forward through to the phone as a tap. Not here: that click only
+    // brings the phone forward. SDL reads this each click; overriding outranks scrcpy setting it later.
+    bool (*hint)(const char *, const char *, int) = (bool (*)(const char *, const char *, int))dlsym(RTLD_DEFAULT, "SDL_SetHintWithPriority");
+    if (hint) hint("SDL_MOUSE_FOCUS_CLICKTHROUGH", "0", 2); // SDL_HINT_OVERRIDE
     freeze = getenv("MYPHONE_FREEZE") != NULL;
     const char *s = getenv("MYPHONE_SCROLL");
     if (s && atof(s) > 0) speed = atof(s);
