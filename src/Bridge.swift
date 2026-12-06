@@ -9,6 +9,7 @@ final class BridgeModel: ObservableObject {
     @Published var done = false
     @Published var problem: Problem?
     var opening = false // shown while the phone window opens, not over one
+    @Published var found = false // opening: the phone answers, and only the picture is on its way
     var onRetry = {}
     var onClose = {}
     init(_ link: Link) { self.link = link }
@@ -22,7 +23,7 @@ struct BridgeView: View {
         switch (model.link, model.done) {
         case (.cable, false): return "Switching to cable"
         case (.wifi, false): return "Switching to Wi-Fi"
-        case (.searching, _): return model.opening ? "Looking for your phone" : "Reconnecting"
+        case (.searching, _): return !model.opening ? "Reconnecting" : model.found ? "Opening your phone" : "Looking for your phone"
         case (.cable, true): return "Connected by cable"
         case (.wifi, true): return "Connected by Wi-Fi"
         }
@@ -189,6 +190,9 @@ final class Bridge {
 
     var frame: NSRect { panel.frame }
 
+    // The phone answered; what's left is starting the picture.
+    func found(_ yes: Bool = true) { model.found = yes }
+
     // The phone couldn't be opened: say why, with a way to try again.
     func fail(_ p: Problem, retry: @escaping () -> Void) {
         model.onRetry = retry
@@ -210,6 +214,7 @@ final class Bridge {
     func search() {
         model.link = .searching
         model.problem = nil
+        model.found = !Reach.shared.gone
     }
 
     func keep(above window: Int) {

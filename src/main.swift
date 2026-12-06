@@ -258,6 +258,7 @@ func openPhone() {
     focusAsked = Date()
     if Trouble.shared.frozen == nil, opening == nil {
         opening = Bridge.opening(at: phoneFrame()) { opening?.close(); opening = nil }
+        opening?.found(!Reach.shared.gone) // already connected: only the picture is on its way
     }
     Trouble.shared.retry()
 }
@@ -282,6 +283,7 @@ func start(_ resume: Resume? = nil) {
             return
         }
         let found = findPhone(resume?.phone, avoid: resume?.avoid)
+        if found.serial != nil { DispatchQueue.main.async { opening?.found() } }
         let stop: Bool = DispatchQueue.main.sync {
             guard resume != nil, cancelled else { return false }
             cancelled = false
