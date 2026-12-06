@@ -8,6 +8,8 @@ final class StatusModel: ObservableObject {
     @Published var keep = true
     @Published var microphone = ""
     @Published var speaker = ""
+    @Published var status = "Checking…"
+    @Published var reachable: Bool? // nil while checking
     var onRetry = {}, onOpen = {}, onSetup = {}, onKeep = {}, onFiles = {}, onNotify = {}, onCalls = {}, onSound: (Bool) -> Void = { _ in }, onQuit = {}
 }
 
@@ -17,6 +19,16 @@ struct StatusView: View {
 
     var body: some View {
         VStack(spacing: 6) {
+            if trouble.problem == nil {
+                HStack(spacing: 8) {
+                    Circle().fill(model.reachable == nil ? Color.gray : model.reachable! ? Color.green : Color.orange)
+                        .frame(width: 8, height: 8)
+                    Text(model.status).font(.system(size: 12, weight: .medium)).foregroundColor(.white.opacity(0.75))
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 2)
+                .animation(.easeOut(duration: 0.2), value: model.status)
+            }
             if let p = trouble.problem {
                 VStack(alignment: .leading, spacing: 4) {
                     Label(p.title, systemImage: "exclamationmark.triangle.fill")
@@ -128,6 +140,32 @@ final class StatusItem: NSObject {
         model.speaker = name(false)
     }
 
+    // Asks the phone, rather than trusting a connection that may have died without a word (the phone left the Wi-Fi).
+    private var checks = 0
+    private func checkPhone() {
+        checks += 1
+        let mine = checks
+        if model.reachable == nil || model.status.isEmpty { model.status = "Checking…" }
+        DispatchQueue.global().async { [self] in
+            let phone = UserDefaults.standard.string(forKey: "phone")
+            let ready = lines(["devices"], timeout: 3).filter { $0.count >= 2 && $0[1] == "device" && (phone == nil || belongs($0[0], to: phone!)) }
+            var status = "Not connected", ok = false
+            if let s = ready.map({ $0[0] }).min(by: { rank($0) < rank($1) }) {
+                ok = lines(["-s", s, "shell", "echo ok"], timeout: 3).first?.first == "ok"
+                if ok { status = isWifi(s) ? "Connected by Wi-Fi" : "Connected by cable" }
+                else {
+                    status = "Can't reach your phone"
+                    if PhoneLink.isLink(s) { PhoneLink.disconnect() } // so everything reconnects once it's back
+                }
+            }
+            DispatchQueue.main.async { [self] in
+                guard mine == checks else { return }
+                model.status = status
+                model.reachable = ok
+            }
+        }
+    }
+
     @objc private func clicked() {
         if panel.justClosed { return } // this click closed it
         Calls.shared.unhide()
@@ -136,6 +174,7 @@ final class StatusItem: NSObject {
         model.keep = PhoneLink.keep
         model.calls = UserDefaults.standard.bool(forKey: "calls")
         showSound()
+        checkPhone()
         let f = item.button?.window?.frame ?? .zero
         panel.open(topLeft: NSPoint(x: f.midX - 140, y: f.minY - 4))
     }
