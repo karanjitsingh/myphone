@@ -73,7 +73,7 @@ final class Reach {
     // now: a direct answer (the menu asked the phone), so show it without waiting.
     func set(_ c: Bool, now: Bool = false) {
         DispatchQueue.main.async { [self] in
-            guard c != connected || (now && gone != !c) else { return }
+            guard c != connected || (now && gone == c) else { return }
             connected = c
             round += 1
             let r = round
@@ -93,10 +93,17 @@ final class StatusItem: NSObject {
     private let model = StatusModel()
     private let badge = NSImageView(), callBadge = NSImageView(), lookingBadge = NSImageView()
     private lazy var panel = MenuPanel(StatusView(model: model))
+    private let icon = NSImage(systemSymbolName: "iphone", accessibilityDescription: "My Phone")
+    // The same phone, faded. Menu bar icons are templates, so it's drawn at part opacity and stays one.
+    private lazy var dimIcon: NSImage? = icon.map { i in
+        let d = NSImage(size: i.size, flipped: false) { r in i.draw(in: r, from: .zero, operation: .sourceOver, fraction: 0.35); return true }
+        d.isTemplate = true
+        return d
+    }
 
     override init() {
         super.init()
-        item.button?.image = NSImage(systemSymbolName: "iphone", accessibilityDescription: "My Phone")
+        item.button?.image = icon
         item.button?.target = self
         item.button?.action = #selector(clicked)
         item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
@@ -124,6 +131,7 @@ final class StatusItem: NSObject {
             DispatchQueue.main.async { self?.panel.fit() }
         }
         Reach.shared.onChange = { [weak self] in self?.showBadge() }
+        showBadge()
         model.onRetry = { [weak self] in self?.panel.close(); Trouble.shared.retry() }
         model.onOpen = { [weak self] in self?.panel.close(); openPhone() }
         model.onSetup = { [weak self] in self?.panel.close(); Setup.shared.show() }
@@ -167,7 +175,7 @@ final class StatusItem: NSObject {
         badge.isHidden = problem == nil
         lookingBadge.isHidden = !looking
         // Not connected: a dimmer phone, with the dots on it while still looking.
-        item.button?.appearsDisabled = Reach.shared.gone
+        item.button?.image = Reach.shared.gone ? dimIcon : icon
         item.button?.toolTip = title
         item.button?.setAccessibilityLabel(title.map { "My Phone: " + $0 } ?? "My Phone")
     }
