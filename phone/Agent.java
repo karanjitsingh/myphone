@@ -595,16 +595,22 @@ public class Agent {
                 int comma = path.lastIndexOf(',');
                 File f = new File(comma < 0 ? path : path.substring(0, comma));
                 f.getParentFile().mkdirs();
+                // Written beside it, then renamed over it: a program still running from the old file (another scrcpy's
+                // server) keeps reading the old one instead of crashing when it changes underneath.
+                File temp = new File(f.getParentFile(), "." + f.getName() + ".part" + System.nanoTime());
                 String error = null;
                 OutputStream o = null;
-                try { o = new FileOutputStream(f); } catch (Exception e) { error = cause(e); }
+                try { o = new FileOutputStream(temp); } catch (Exception e) { error = cause(e); }
                 byte[] buf = new byte[65536];
                 while (true) {
                     String part = id4();
                     int n = le();
                     if (part.equals("DONE")) {
-                        if (o != null) o.close();
-                        f.setLastModified(n * 1000L);
+                        if (o != null) {
+                            o.close();
+                            temp.setLastModified(n * 1000L);
+                            if (!temp.renameTo(f)) { temp.delete(); error = "can't write " + f; }
+                        }
                         break;
                     }
                     if (!part.equals("DATA")) throw new IOException("unexpected " + part);
@@ -615,7 +621,7 @@ public class Agent {
                         n -= k;
                     }
                 }
-                if (error != null) fail(error);
+                if (error != null) { temp.delete(); fail(error); }
                 else { put("OKAY", 0); flush(); }
             } else if (id.equals("RECV")) {
                 try (InputStream i = new FileInputStream(path)) {

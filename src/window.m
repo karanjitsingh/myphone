@@ -302,7 +302,7 @@ static void tell(const char *what) {
         configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor]]];
     _icon = [NSImageView imageViewWithImage:[[NSImage imageWithSystemSymbolName:@"lock.fill" accessibilityDescription:nil] imageWithSymbolConfiguration:big]];
     _dots = [NSTextField labelWithString:@""];
-    _dots.font = [NSFont systemFontOfSize:22 weight:NSFontWeightBold];
+    _dots.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightBold]; // 25% under the 22 they were
     _dots.textColor = NSColor.whiteColor;
     _dots.alignment = NSTextAlignmentCenter;
     _dots.wantsLayer = YES;
