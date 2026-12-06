@@ -183,6 +183,14 @@ final class StatusItem: NSObject {
 
     // A problem opening the phone, or, while it should stay connected, still looking for it.
     private func showBadge() {
+        // The menu's line follows too, until its own check says more (Wi-Fi or cable).
+        if Reach.shared.gone {
+            model.status = PhoneLink.keep ? "Looking for your phone…" : "Not connected"
+            model.reachable = false
+        } else if model.reachable != true {
+            model.status = "Connected"
+            model.reachable = true
+        }
         let problem = Trouble.shared.problem?.title
         let looking = problem == nil && Reach.shared.gone && PhoneLink.keep
         let title = problem ?? (looking ? "Looking for your phone" : Reach.shared.gone ? "Not connected" : nil)
