@@ -162,9 +162,12 @@ final class StatusItem: NSObject {
     private func showBadge() {
         let problem = Trouble.shared.problem?.title
         let looking = problem == nil && Reach.shared.gone && PhoneLink.keep
-        let title = problem ?? (looking ? "Looking for your phone" : nil)
+        let title = problem ?? (looking ? "Looking for your phone" : Reach.shared.gone ? "Not connected" : nil)
         badge.isHidden = problem == nil
         lookingBadge.isHidden = !looking
+        // Not connected, and not trying to be (Keep connected is off): a dimmer phone, nothing to fix.
+        let idle = problem == nil && Reach.shared.gone && !PhoneLink.keep
+        item.button?.appearsDisabled = idle
         item.button?.toolTip = title
         item.button?.setAccessibilityLabel(title.map { "My Phone: " + $0 } ?? "My Phone")
     }
