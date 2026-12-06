@@ -53,9 +53,11 @@ public class Restart extends BroadcastReceiver {
         }
         if (running(c) || setting(c) == 1) return; // already running, or already on
         if (here == null || !known(c).contains(here)) return; // somewhere else: Android would ask about the network
+        Thread.sleep(5000); // a busy phone can be slow to answer; ask once more before deciding it isn't running
+        if (running(c) || setting(c) == 1) return;
         setting(c, 1);
         put(c, "turnedOn", true);
-        Log.i(TAG, "turned wireless debugging on for the Mac");
+        Log.i(TAG, "turned wireless debugging on for the Mac (" + action.substring(action.lastIndexOf('.') + 1) + ")");
         Object alarms = call(c, "getSystemService", "alarm");
         Object off = broadcast(c, PKG + ".OFF", 0x4000000); // immutable
         long at = (Long) Class.forName("android.os.SystemClock").getMethod("elapsedRealtime").invoke(null) + 3 * 60 * 1000;
@@ -67,7 +69,7 @@ public class Restart extends BroadcastReceiver {
         try {
             File f = new File(c.getExternalFilesDir(null), "agent.port");
             int port = Integer.parseInt(new String(Files.readAllBytes(f.toPath())).trim());
-            try (Socket s = new Socket()) { s.connect(new InetSocketAddress("127.0.0.1", port), 500); }
+            try (Socket s = new Socket()) { s.connect(new InetSocketAddress("127.0.0.1", port), 3000); }
             return true;
         } catch (Exception e) { return false; }
     }
