@@ -84,7 +84,7 @@ The Mac can do a lot with your phone: see the screen, tap, read notifications, c
 
 - Over Wi-Fi, the phone and Mac talk over an encrypted link. Each checks the other's key, and the phone accepts no other computer.
 - Wireless debugging stays off, so Android's own debugging isn't open on any network. The My Phone app turns it on for a few minutes after the phone restarts, only on a Wi-Fi network your Mac has used, so the Mac can reconnect.
-- USB debugging stays on. Someone with your unlocked phone and a cable could ask it to trust their computer; the phone asks you first.
+- USB debugging stays on. If it gets turned off while wireless debugging is on, My Phone turns it back on. Someone with your unlocked phone and a cable could ask it to trust their computer; the phone asks you first.
 - To remove a Mac: in **Developer options**, choose **Revoke USB debugging authorizations**, then restart the phone and uninstall the My Phone app.
 - My Phone has no account or server. It talks to the phone directly.
 
