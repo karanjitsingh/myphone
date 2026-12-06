@@ -343,8 +343,10 @@ static NSString *const passcodeHelp = @"Type it on your keyboard, then press Ret
 static void showDots(void) {
     NSMutableString *d = [NSMutableString string];
     for (int i = 0; i < MIN(typed, 16); i++) [d appendString:i ? @" ●" : @"●"];
-    overlay.dots.stringValue = d;
-    overlay.dots.hidden = typed == 0;
+    // Keeps its room while empty, so the rest doesn't move when typing starts.
+    overlay.dots.stringValue = typed ? d : @"●";
+    overlay.dots.alphaValue = typed ? 1 : 0;
+    overlay.dots.hidden = NO;
 }
 
 BOOL myphonePasscodeShowing(void) { return overlay && !overlay.hidden && [overlay.kind isEqualToString:@"passcode"]; }
