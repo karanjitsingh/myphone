@@ -258,6 +258,7 @@ static NSPanel *floatingPanel(NSRect r, CGFloat radius, NSView *content) {
 // or while it's paused. My Phone says what to show; clicks go back to it.
 @interface PhoneOverlay : NSView
 @property(strong) NSTextField *title, *detail, *dots, *hint;
+@property(strong) NSLayoutConstraint *twoLines; // the passcode's message keeps two lines' room, so nothing moves
 @property(strong) NSButton *lock;
 @property(strong) NSImageView *icon;
 @property(copy) NSString *kind;
@@ -326,6 +327,7 @@ static void tell(const char *what) {
         [_title.widthAnchor constraintLessThanOrEqualToAnchor:self.widthAnchor constant:-32],
         [_lock.widthAnchor constraintEqualToConstant:140],
         [_lock.heightAnchor constraintEqualToConstant:36]]];
+    _twoLines = [_detail.heightAnchor constraintEqualToConstant:ceil([[NSLayoutManager new] defaultLineHeightForFont:_detail.font] * 2)];
     return self;
 }
 - (void)lockPressed { tell("lock"); }
@@ -393,6 +395,7 @@ static void showOverlay(NSWindow *w, NSDictionary *info) {
     if (passcode && ![overlay.kind isEqualToString:@"passcode"]) { typed = 0; checking = NO; } // a fresh lock screen
     overlay.kind = kind;
     overlay.icon.hidden = overlay.hint.hidden = !passcode;
+    overlay.twoLines.active = passcode;
     if (passcode) {
         overlay.title.stringValue = @"Enter your passcode";
         if (!checking && ![overlay.detail.stringValue hasPrefix:@"Wrong"]) overlay.detail.stringValue = passcodeHelp;
