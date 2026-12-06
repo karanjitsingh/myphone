@@ -87,7 +87,7 @@ enum PhoneLink {
         guard s.count == 2, s[0] == "1" else { return }
         guard s[1] == "1" else {
             logger.notice("link: turning USB debugging back on")
-            quiet(["-s", serial, "shell", "settings put global adb_enabled 1"], timeout: 5)
+            quiet(["-s", serial, "shell", "settings put global development_settings_enabled 1; settings put global adb_enabled 1"], timeout: 5)
             return
         }
         quiet(["-s", serial, "shell", "settings put global adb_wifi_enabled 0"])
