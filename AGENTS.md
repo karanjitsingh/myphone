@@ -46,7 +46,7 @@ Wireless debugging stays off. `phone/Agent.java` is a small helper, started over
 - `src/Connection.swift`, `Bridge.swift`, `Warning.swift`: dropped connections and what's shown meanwhile
 - `src/StatusItem.swift`, `MenuPanel.swift`: menu bar menu and right-click menu
 - `src/Notifications.swift`, `AppIcons.swift`: the phone's notifications
-- `src/MacSound.swift`: the phone's sound on the Mac, a separate scrcpy with no video or window (the phone window runs with `--no-audio`), started and stopped as the phone is used on the Mac, paused, or moved by hand. The phone app moves it through the helper, which logs to the `MyPhoneSound` tag that the Mac's notification stream follows.
+- `src/MacSound.swift`: the phone's sound on the Mac, a separate scrcpy with no video or window (the phone window runs with `--no-audio`), started and stopped as the phone is used on the Mac, paused, or moved by hand. The phone app moves it through the helper, which logs to the `MyPhoneSound` tag that the Mac's notification stream follows. Two scrcpy at once need their own ports (window 27183-27191, sound 27192-27199) and launches at least 3 seconds apart: scrcpy deletes its server file from the phone just after starting, so one starting at that moment fails (`Launches` in MacSound.swift).
 - `src/Calls.swift`, `CallAudio.swift`, `SoundDevices.swift`, `phone/Call.java`: phone calls
 - `src/Clipboard.swift`, `Drops.swift`, `Inbox.swift`: clipboard and files
 - `phone/share/`: the My Phone app on the phone (status, Reset, Reconnect, Send to Mac, restart recovery)

@@ -4,16 +4,16 @@ import Foundation
 // come and go: while it runs, the phone is silent and the Mac plays its sound; once it stops, the phone plays again.
 // By itself it plays while the phone is used on the Mac (the window open and not paused) and no call is on the Mac.
 // Moving it by hand (the menus, or the My Phone app on the phone) holds until the window pauses, continues or closes.
-// OFF for now: two scrcpy sessions at once over the encrypted link fail (each breaks the other while connecting),
-// so the phone window carries the sound again, and this does nothing until the link handles that.
+// It starts only once the phone window shows its picture, and never close to another scrcpy starting (see Launches).
 final class MacSound {
     static let shared = MacSound()
-    static let enabled = false
+    static let enabled = true
     enum Choice { case auto, phone, mac }
     private var choice = Choice.auto
     private var process: Process?
     private var serial: String?
     private var failures: [Date] = []
+    private var starting = false // waiting for its turn to launch
     var onChange = {}
 
     var playing: Bool { process?.isRunning == true }
@@ -22,20 +22,21 @@ final class MacSound {
     // Call on the main thread whenever something it depends on changes.
     func update() {
         guard MacSound.enabled else { return }
-        let want: Bool
-        switch choice {
-        case .phone: want = false
-        case .mac: want = available
-        case .auto: want = available && companion?.paused != true
-        }
-        let s = companion?.serial
-        if want && !Calls.shared.onMac, let s = s {
+        if wanted, let s = companion?.serial {
             if playing && serial != s { stop() } // the connection changed
-            if !playing { start(s) }
+            if !playing && !starting { start(s) }
         } else if playing {
             stop()
         }
         onChange()
+    }
+
+    private var wanted: Bool {
+        switch choice {
+        case .phone: return false
+        case .mac: return available && !Calls.shared.onMac
+        case .auto: return available && companion?.paused != true && !Calls.shared.onMac
+        }
     }
 
     func move(toMac: Bool) {
@@ -58,7 +59,25 @@ final class MacSound {
     }
 
     private func start(_ serial: String) {
-        var args = ["--serial", serial, "--no-video", "--no-control", "--no-window", "--audio-source=output"]
+        // After the window is showing, so its scrcpy has finished starting.
+        guard companion?.windowNumber != nil else {
+            starting = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.starting = false; self.update() }
+            return
+        }
+        let wait = Launches.reserve()
+        if wait > 0 {
+            starting = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { self.starting = false; self.launch(serial) }
+            return
+        }
+        launch(serial)
+    }
+
+    // Launches unless, meanwhile, it's no longer wanted.
+    private func launch(_ serial: String) {
+        guard !playing, companion?.serial == serial, wanted else { onChange(); return }
+        var args = ["--serial", serial, "--no-video", "--no-control", "--no-window", "--audio-source=output", "--port=27192:27199"]
         if PhoneLink.isLink(serial) { args.append("--force-adb-forward") } // the link has no "adb reverse"
         let p = makeProcess("scrcpy", args)
         p.standardOutput = scrcpyLog()
@@ -87,5 +106,22 @@ final class MacSound {
         process = nil
         close(p)
         logger.notice("sound: on the phone")
+    }
+}
+
+// scrcpy deletes its server file from the phone just after it starts. A second scrcpy starting at that moment finds
+// the file gone and fails (tested: 4 of 10 at half a second apart; all passed together or 3 seconds apart). So every
+// scrcpy launch, the window's and the sound's, takes a turn at least 3 seconds after the last.
+enum Launches {
+    private static var last = Date.distantPast
+    private static let lock = NSLock()
+
+    // Seconds to wait before launching. Reserves the turn, so call it only when about to launch.
+    static func reserve() -> TimeInterval {
+        lock.lock()
+        defer { lock.unlock() }
+        let at = max(Date(), last.addingTimeInterval(3))
+        last = at
+        return at.timeIntervalSinceNow
     }
 }

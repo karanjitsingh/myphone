@@ -115,6 +115,12 @@ public class Agent {
         } catch (Exception e) { log("audio mode: " + cause(e)); }
     }
 
+    static boolean same(File a, File b) {
+        if (!b.isFile() || a.length() != b.length() || a.length() > 16 << 20) return false; // small files only (the scrcpy server)
+        try { return java.util.Arrays.equals(java.nio.file.Files.readAllBytes(a.toPath()), java.nio.file.Files.readAllBytes(b.toPath())); }
+        catch (Exception e) { return false; }
+    }
+
     static String run(String cmd) throws Exception {
         Process p = new ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true).start();
         String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
@@ -284,15 +290,22 @@ public class Agent {
                         byte[] banner = banner();
                         send(CNXN, VERSION, MAX, banner, 0, banner.length);
                     } else if (cmd == OPEN) {
-                        String service = new String(data, StandardCharsets.UTF_8).replace("\0", "");
-                        Stream st = Stream.make(this, next++, a0, service);
-                        if (st == null) send(CLSE, 0, a0);
-                        else {
-                            if (delayed) st.window(a1); // what the Mac will accept before acknowledging
-                            streams.put(st.id, st);
-                            ready(st.id, a0, WINDOW);
-                            st.start();
-                        }
+                        // Opened on its own thread: connecting (to scrcpy's socket, say) can block, and this thread
+                        // carries every stream of the connection. adb sends nothing to a stream before its OKAY.
+                        final String service = new String(data, StandardCharsets.UTF_8).replace("\0", "");
+                        final int id = next++, remote = a0, window = a1;
+                        new Thread(() -> {
+                            Stream st = Stream.make(this, id, remote, service);
+                            try {
+                                if (st == null) send(CLSE, 0, remote);
+                                else {
+                                    if (delayed) st.window(window); // what the Mac will accept before acknowledging
+                                    streams.put(st.id, st);
+                                    ready(st.id, remote, WINDOW);
+                                    st.start();
+                                }
+                            } catch (Exception e) { log("open " + service.split("[:,]")[0] + ": " + cause(e)); if (st != null) st.close(); }
+                        }, "open").start();
                     } else if (cmd == OKAY) {
                         Stream st = streams.get(a1);
                         if (st != null) {
@@ -609,8 +622,11 @@ public class Agent {
                     if (part.equals("DONE")) {
                         if (o != null) {
                             o.close();
-                            temp.setLastModified(n * 1000L);
-                            if (!temp.renameTo(f)) { temp.delete(); error = "can't write " + f; }
+                            if (same(temp, f)) temp.delete(); // already there: leave it untouched for whoever is loading it
+                            else {
+                                temp.setLastModified(n * 1000L);
+                                if (!temp.renameTo(f)) { temp.delete(); error = "can't write " + f; }
+                            }
                         }
                         break;
                     }

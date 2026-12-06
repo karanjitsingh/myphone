@@ -303,9 +303,9 @@ func start(_ resume: Resume? = nil) {
         }
         let phone = resume?.phone ?? phoneID(serial)
         if !phone.isEmpty { UserDefaults.standard.set(phone, forKey: "phone") }
-        var args = ["--serial", serial, "--window-title", "My Phone",
+        var args = ["--serial", serial, "--window-title", "My Phone", "--port=27183:27191", // the sound uses 27192 on
                     "--shortcut-mod=lalt,lsuper,rsuper", "--max-size=1920", "--max-fps=60", "--video-bit-rate=6M"]
-        args += viewOnly ? ["--no-control", "--no-audio", "--no-power-on"] : ["--keyboard=uhid"] // the window carries the sound; see MacSound
+        args += viewOnly ? ["--no-control", "--no-audio", "--no-power-on"] : ["--keyboard=uhid", "--no-audio"] // the sound runs apart: MacSound
         if PhoneLink.isLink(serial) { args += ["--force-adb-forward"] } // the link has no "adb reverse"
         DispatchQueue.main.sync {
             // Leave room under the window for the navigation bar.
@@ -338,6 +338,8 @@ func start(_ resume: Resume? = nil) {
         if URL(fileURLWithPath: bin + "scrcpy").resolvingSymlinksInPath().path.contains("/5.0.1/") { p.environment?["MYPHONE_FREEZE"] = "1" }
         // Stop the old session on the phone first, so the two don't compete for sound.
         if resume?.old != nil { quiet(["-s", serial, "shell", "pkill -f '[c]om.genymobile.scrcpy.Server'; sleep 0.3"]) }
+        let turn = Launches.reserve() // never right after another scrcpy started; see Launches
+        if turn > 0 { Thread.sleep(forTimeInterval: turn) }
         let launched = Date()
         do { try p.run() } catch {
             warn("Couldn't start scrcpy", error.localizedDescription, connection: false, resume)

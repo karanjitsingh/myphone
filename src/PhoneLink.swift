@@ -8,7 +8,7 @@ import Security
 // each side checking the other's certificate. adb then sees an ordinary phone, so nothing else changes.
 enum PhoneLink {
     static let serial = "127.0.0.1:47101"
-    static let version = "9" // change when Agent.java changes, so phones get the new one
+    static let version = "12" // change when Agent.java changes, so phones get the new one
     static let remote = "/data/local/tmp/myphone" // only the shell user can read it
     private static let port: UInt16 = 47101
     private static let queue = DispatchQueue(label: "link")
@@ -51,7 +51,7 @@ enum PhoneLink {
 
     // The Send to Mac app starts wireless debugging after the phone restarts, so the program can be started again.
     // Keeps it up to date and lets it change that one setting.
-    static let appVersion = 11
+    static let appVersion = 12
 
     static func prepareApp(_ serial: String) {
         guard let apk = Bundle.main.path(forResource: "share", ofType: "apk") else { return }
