@@ -12,7 +12,7 @@ final class Companion: NSObject {
     private var hiddenPackage = ""
     private var appNames: [String: String]?
 
-    private let serial: String
+    let serial: String
     private let pid: pid_t
     private let model = MenuModel()
     private lazy var menu = MenuPanel(MenuView(model: model))
@@ -230,6 +230,10 @@ final class Companion: NSObject {
         model.onAwake = { [weak self] in self?.toggleAwake() }
         model.onScreenOff = { [weak self] in self?.toggleScreen() }
         model.onLandscape = { [weak self] in self?.toggleLandscape() }
+        model.onMacSound = { [weak self] in
+            MacSound.shared.move(toMac: !MacSound.shared.playing)
+            self?.model.macSound = MacSound.shared.playing
+        }
         model.onVolume = { [weak self] v in self?.setVolume(v) }
         model.onLock = { [weak self] in
             self?.menu.close()
@@ -313,6 +317,7 @@ final class Companion: NSObject {
     private func openMenu() {
         updateMenu()
         model.landscape = lastFrame.width > lastFrame.height // sideways right now
+        model.macSound = MacSound.shared.playing
         readVolume()
         menu.open()
     }
@@ -469,6 +474,7 @@ final class Companion: NSObject {
     private func pause(power: Bool) {
         guard !paused else { return }
         paused = true
+        MacSound.shared.pausedChanged()
         if let t = touches, t.isRunning { t.terminate() }
         menu.close()
         setNavKeys(2)
@@ -490,6 +496,7 @@ final class Companion: NSObject {
         guard paused else { return }
         send(Companion.lockScript)
         paused = false
+        MacSound.shared.pausedChanged()
         phoneKeyboard(false)
         setNavKeys(current == .hidden ? 2 : 0)
         show(current)
@@ -503,6 +510,7 @@ final class Companion: NSObject {
             return
         }
         paused = false
+        MacSound.shared.pausedChanged()
         phoneKeyboard(false)
         setNavKeys(current == .hidden ? 2 : 0)
         NSRunningApplication(processIdentifier: pid)?.activate(options: [])

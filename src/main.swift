@@ -180,6 +180,7 @@ func switchConnection(_ link: Link, from serial: String, phone: String) {
     let r = Resume(phone: phone, paused: c.paused, frontmost: wasFront, previousApp: previousApp, old: p, avoid: link == .cable ? nil : serial)
     c.end(switching: true)
     companion = nil
+    MacSound.shared.update()
     start(r)
 }
 
@@ -290,7 +291,7 @@ func start(_ resume: Resume? = nil) {
         if !phone.isEmpty { UserDefaults.standard.set(phone, forKey: "phone") }
         var args = ["--serial", serial, "--window-title", "My Phone",
                     "--shortcut-mod=lalt,lsuper,rsuper", "--max-size=1920", "--max-fps=60", "--video-bit-rate=6M"]
-        args += viewOnly ? ["--no-control", "--no-audio", "--no-power-on"] : ["--keyboard=uhid"]
+        args += viewOnly ? ["--no-control", "--no-audio", "--no-power-on"] : ["--keyboard=uhid", "--no-audio"] // sound: MacSound
         if PhoneLink.isLink(serial) { args += ["--force-adb-forward"] } // the link has no "adb reverse"
         DispatchQueue.main.sync {
             // Leave room under the window for the navigation bar.
@@ -331,6 +332,7 @@ func start(_ resume: Resume? = nil) {
             cancelled = false
             companion = Companion(serial: serial, pid: p.processIdentifier)
             companion?.begin(paused: resume?.paused ?? false)
+            MacSound.shared.update()
             watcher = ConnectionWatcher(serial: serial, phone: phone, pid: p.processIdentifier) { switchConnection($0, from: serial, phone: phone) }
             Trouble.shared.clear(whenOpen: p)
             if let o = opening { opening = nil; o.closeWhenShown(p.processIdentifier) }
@@ -368,6 +370,7 @@ func start(_ resume: Resume? = nil) {
             }
             companion?.end(switching: next != nil)
             companion = nil
+            if next == nil { MacSound.shared.windowClosed() } else { MacSound.shared.update() }
         }
         if taken { return }
         if let n = next {

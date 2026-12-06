@@ -82,7 +82,7 @@ final class PhoneNotifications: NSObject, UNUserNotificationCenterDelegate {
     // Blocks until the connection drops.
     private func listen(_ serial: String) {
         let p = makeProcess("adb", ["-s", serial, "shell",
-            "logcat -b events -v brief -T \"$(date +'%m-%d %H:%M:%S.000')\" -s notification_enqueue:I notification_canceled:I wm_finish_activity:I"])
+            "logcat -b events -b main -v brief -T \"$(date +'%m-%d %H:%M:%S.000')\" -s notification_enqueue:I notification_canceled:I wm_finish_activity:I MyPhoneSound:I"])
         let pipe = Pipe()
         p.standardOutput = pipe
         guard (try? p.run()) != nil else { return }
@@ -132,6 +132,19 @@ final class PhoneNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func event(_ line: String, _ serial: String) {
+        if line.contains("MyPhoneSound") { // the My Phone app on the phone moved the sound
+            let what = line.split(separator: ":").last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+            DispatchQueue.main.async {
+                switch what {
+                case "mac": MacSound.shared.move(toMac: true)
+                case "phone": MacSound.shared.move(toMac: false)
+                case "callmac": Calls.shared.talkOnMac()
+                case "callphone": Calls.shared.moveBack()
+                default: break
+                }
+            }
+            return
+        }
         if line.contains("wm_finish_activity") { // a screen closed; Send to Mac's closes once it's ready
             if line.contains("local.myphone.share/") { Inbox.collect(serial) }
             return

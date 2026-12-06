@@ -164,7 +164,7 @@ public class Call {
             track = to;
             from.getClass().getMethod("startRecording").invoke(from);
             to.getClass().getMethod("play").invoke(to);
-            talking = true;
+            talking = true; mark(true);
             new Thread(() -> listen(from)).start();
             say('T', "");
         } catch (Exception e) {
@@ -207,7 +207,14 @@ public class Call {
         }
     }
 
+    // Lets the My Phone app on the phone show where the call's sound is.
+    static void mark(boolean onMac) {
+        java.io.File f = new java.io.File("/data/local/tmp/myphone/call-on-mac");
+        try { if (onMac) f.createNewFile(); else f.delete(); } catch (Exception e) { }
+    }
+
     static synchronized void stop() {
+        if (talking) mark(false);
         talking = false;
         Object r = record, t = track;
         record = null;

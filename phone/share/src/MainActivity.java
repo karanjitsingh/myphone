@@ -21,6 +21,9 @@ public class MainActivity extends Activity {
     int ink, soft, card, page, accent = 0xFF3E82F7;
     View dot;
     TextView status, detail, reset, reconnect, resetNote, reconnectNote;
+    LinearLayout soundRow, callRow;
+    TextView soundPhone, soundMac, callPhone, callMac;
+    String sound = "", call = ""; // where the Mac last said they are
     volatile boolean visible;
 
     @Override protected void onCreate(Bundle state) {
@@ -68,6 +71,20 @@ public class MainActivity extends Activity {
         detail = text("", 15, soft, false);
         detail.setPadding(0, dp(10), 0, 0);
         box.addView(detail);
+        // Where sound plays: chosen by itself (on the Mac while you use the phone there), or here.
+        TextView[] two = new TextView[2];
+        soundRow = choice("Sound plays on", two);
+        soundPhone = two[0]; soundMac = two[1];
+        soundPhone.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { move("sound", "phone"); } });
+        soundMac.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { move("sound", "mac"); } });
+        box.addView(soundRow);
+        callRow = choice("Call sound on", two);
+        callPhone = two[0]; callMac = two[1];
+        callPhone.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { move("call", "phone"); } });
+        callMac.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { move("call", "mac"); } });
+        box.addView(callRow);
+        show(soundRow, false);
+        show(callRow, false);
         root.addView(box);
 
         root.addView(space(dp(28)));
@@ -131,11 +148,18 @@ public class MainActivity extends Activity {
         reset.setEnabled(true);
         reset.setAlpha(1);
         boolean running = answer != null, connected = running && !answer.contains("connected=0"), mirroring = running && answer.contains("mirroring=1");
+        boolean onMac = running && answer.contains("sound=mac");
+        String c = !running || answer.contains("call=none") || !answer.contains("call=") ? "none" : answer.contains("call=mac") ? "mac" : "phone";
+        show(soundRow, connected && mirroring);
+        pick(soundPhone, soundMac, onMac);
+        show(callRow, connected && !c.equals("none"));
+        pick(callPhone, callMac, c.equals("mac"));
         if (!running) {
             state(0xFFFF9F0A, "Not running", "My Phone's helper stopped, usually because this phone restarted.");
         } else if (connected) {
             state(0xFF30D158, "Connected to your Mac",
-                mirroring ? "Your Mac is showing this phone, so sound plays on the Mac." : "Notifications, calls and files go to your Mac.");
+                mirroring ? (onMac ? "Your Mac is showing this phone, and its sound plays there." : "Your Mac is showing this phone. Its sound plays here.")
+                    : "Notifications, calls and files go to your Mac.");
         } else {
             state(0xFF0A84FF, "Ready", "Waiting for your Mac. It connects when it's awake and on the same Wi-Fi.");
         }
@@ -170,7 +194,59 @@ public class MainActivity extends Activity {
         }.start();
     }
 
-    // MARK: small helpers for building the page
+    // Moves sound or a call's sound, through the helper, which tells the Mac. Shows the choice at once.
+    void move(String what, String where) {
+        if (what.equals("sound")) pick(soundPhone, soundMac, where.equals("mac"));
+        else pick(callPhone, callMac, where.equals("mac"));
+        ask(what + " " + where);
+    }
+
+    // A label and a two-part switch: Phone | Mac. The halves come back in two.
+    LinearLayout choice(String label, TextView[] two) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(0, dp(18), 0, 0);
+        TextView l = text(label, 13, soft, false);
+        l.setPadding(dp(2), 0, 0, dp(8));
+        row.addView(l);
+        LinearLayout pair = new LinearLayout(this);
+        pair.setPadding(dp(3), dp(3), dp(3), dp(3));
+        background(pair, dark ? 0xFF2C2C2E : 0xFFE9E9EE, dp(20));
+        TextView phone = segment("Phone"), mac = segment("Mac");
+        pair.addView(phone);
+        pair.addView(mac);
+        weight(phone);
+        weight(mac);
+        row.addView(pair);
+        two[0] = phone;
+        two[1] = mac;
+        return row;
+    }
+
+    TextView segment(String label) {
+        TextView t = text(label, 15, ink, true);
+        t.setGravity(0x11);
+        t.setPadding(0, dp(9), 0, dp(9));
+        return t;
+    }
+
+    // The chosen half filled in.
+    void pick(TextView phone, TextView mac, boolean onMac) {
+        background(onMac ? phone : mac, 0x00000000, dp(17));
+        background(onMac ? mac : phone, accent, dp(17));
+        (onMac ? phone : mac).setTextColor(ink);
+        (onMac ? mac : phone).setTextColor(0xFFFFFFFF);
+    }
+
+    // Shares the row's width equally.
+    void weight(View v) {
+        try {
+            Class<?> p = Class.forName("android.widget.LinearLayout$LayoutParams");
+            Object lp = p.getConstructor(int.class, int.class, float.class).newInstance(0, -2, 1f);
+            View.class.getMethod("setLayoutParams", Class.forName("android.view.ViewGroup$LayoutParams")).invoke(v, lp);
+        } catch (Exception e) { }
+    }
+
 
     TextView text(String s, float size, int colour, boolean bold) {
         TextView t = new TextView(this);
