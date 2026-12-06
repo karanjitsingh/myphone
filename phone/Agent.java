@@ -77,6 +77,10 @@ public class Agent {
                     if (line == null || !line.startsWith(secret + " ")) continue;
                     String cmd = line.substring(secret.length() + 1);
                     if ("reset".equals(cmd)) reset();
+                    if ("status".equals(cmd)) {
+                        recheck();
+                        Thread.sleep(300); // a connection closed just now leaves the set
+                    }
                     boolean mirroring = !run("pgrep -f com.genymobile.scrcpy.Server").isEmpty();
                     c.getOutputStream().write(("connected=" + sessions.size() + " mirroring=" + (mirroring ? 1 : 0) + "\n").getBytes());
                 } catch (Exception e) { log("control: " + cause(e)); }
@@ -152,16 +156,40 @@ public class Agent {
     static void keepAlive(Socket s) {
         try {
             s.setKeepAlive(true);
+            checks(s, 60, 60, 4);
             Object fd = Socket.class.getMethod("getFileDescriptor$").invoke(s);
-            Class<?> os = Phone.c("android.system.Os");
-            java.lang.reflect.Method set = os.getMethod("setsockoptInt", FileDescriptor.class, int.class, int.class, int.class);
-            set.invoke(null, fd, 6, 4, 60); // TCP_KEEPIDLE
-            set.invoke(null, fd, 6, 5, 60); // TCP_KEEPINTVL
-            set.invoke(null, fd, 6, 6, 4); // TCP_KEEPCNT
+            java.lang.reflect.Method set = Phone.c("android.system.Os").getMethod("setsockoptInt", FileDescriptor.class, int.class, int.class, int.class);
             // While sending (mirroring), give up if nothing is acknowledged for a minute, for instance when the Mac went to
             // sleep. Otherwise the phone could keep capturing its sound for a Mac that's gone, and stay silent.
             set.invoke(null, fd, 6, 18, 60000); // TCP_USER_TIMEOUT
         } catch (Exception e) { log("keepalive: " + cause(e)); }
+    }
+
+    // TCP keepalive: checks start after idle seconds without traffic, every interval seconds; count missed ones end it.
+    static void checks(Socket s, int idle, int interval, int count) throws Exception {
+        Object fd = Socket.class.getMethod("getFileDescriptor$").invoke(s);
+        java.lang.reflect.Method set = Phone.c("android.system.Os").getMethod("setsockoptInt", FileDescriptor.class, int.class, int.class, int.class);
+        set.invoke(null, fd, 6, 4, idle); // TCP_KEEPIDLE
+        set.invoke(null, fd, 6, 5, interval); // TCP_KEEPINTVL
+        set.invoke(null, fd, 6, 6, count); // TCP_KEEPCNT
+    }
+
+    // The app is open and showing the status, so find out soon whether each connection still works, rather than
+    // in the five minutes keepalive takes: at once if this phone has left the network, else within a few seconds.
+    static void recheck() {
+        for (final Session x : sessions) {
+            try {
+                if (java.net.NetworkInterface.getByInetAddress(x.plain.getLocalAddress()) == null) { log("network gone, closing"); x.close(); continue; }
+                if (System.currentTimeMillis() - x.lastIn < 5000 || x.checking) continue;
+                x.checking = true;
+                checks(x.plain, 2, 2, 2);
+                new Thread() { // back to the usual checks once the app has stopped asking
+                    public void run() {
+                        try { Thread.sleep(30000); x.checking = false; checks(x.plain, 60, 60, 4); } catch (Exception e) { }
+                    }
+                }.start();
+            } catch (Exception e) { log("recheck: " + cause(e)); }
+        }
     }
 
     static void serve(SSLContext tls, Socket plain) {
@@ -174,7 +202,9 @@ public class Agent {
             s.setNeedClientAuth(true);
             s.startHandshake();
             log("connected from " + from);
-            new Session(s).run();
+            Session x = new Session(s);
+            x.plain = plain;
+            x.run();
         } catch (Exception e) {
             log("connection from " + from + " ended: " + cause(e));
         }
@@ -192,6 +222,9 @@ public class Agent {
         boolean delayed;
 
         final Socket socket;
+        Socket plain; // under the encryption, for keepalive and its address
+        volatile long lastIn = System.currentTimeMillis();
+        volatile boolean checking;
 
         Session(Socket s) throws IOException {
             socket = s;
@@ -224,6 +257,7 @@ public class Agent {
             try {
                 while (true) {
                     in.readFully(h);
+                    lastIn = System.currentTimeMillis();
                     ByteBuffer b = ByteBuffer.wrap(h).order(ByteOrder.LITTLE_ENDIAN);
                     int cmd = b.getInt(), a0 = b.getInt(), a1 = b.getInt(), len = b.getInt();
                     if (debug && cmd != WRTE) log("in " + new String(h, 0, 4, StandardCharsets.US_ASCII) + " " + a0 + " " + a1 + " " + len);
