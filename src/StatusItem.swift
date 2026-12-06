@@ -8,6 +8,11 @@ final class StatusModel: ObservableObject {
     @Published var keep = true
     @Published var microphone = ""
     @Published var speaker = ""
+    @Published var soundAvailable = false
+    @Published var soundOnMac = false
+    @Published var callActive = false
+    @Published var callOnMac = false
+    var onMacSound = {}, onCallSound = {}
     @Published var status = "Checking…"
     @Published var reachable: Bool? // nil while checking
     var onRetry = {}, onOpen = {}, onSetup = {}, onKeep = {}, onFiles = {}, onNotify = {}, onCalls = {}, onSound: (Bool) -> Void = { _ in }, onQuit = {}
@@ -43,6 +48,12 @@ struct StatusView: View {
             }
             if trouble.problem == nil || model.open {
                 Row(icon: "iphone", title: model.open ? "Show phone" : "Open phone", on: nil, color: .blue, action: model.onOpen)
+            }
+            if model.callActive {
+                Row(icon: "phone.and.waveform.fill", title: "Call on Mac", on: model.callOnMac, color: .green, action: model.onCallSound)
+            }
+            if model.soundAvailable {
+                Row(icon: "speaker.wave.2.fill", title: "Sound on Mac", on: model.soundOnMac, color: .indigo, action: model.onMacSound)
             }
             Row(icon: "bell.fill", title: "Notifications", on: model.notify, color: .pink, action: model.onNotify)
             Row(icon: "link", title: "Keep connected", on: model.keep, color: .teal, action: model.onKeep)
@@ -131,6 +142,9 @@ final class StatusItem: NSObject {
             DispatchQueue.main.async { self?.panel.fit() }
         }
         Reach.shared.onChange = { [weak self] in self?.showBadge() }
+        MacSound.shared.onChange = { [weak self] in self?.showSoundState() }
+        model.onMacSound = { MacSound.shared.move(toMac: !MacSound.shared.playing) }
+        model.onCallSound = { if Calls.shared.onMac { Calls.shared.moveBack() } else { Calls.shared.talkOnMac() } }
         showBadge()
         model.onRetry = { [weak self] in self?.panel.close(); Trouble.shared.retry() }
         model.onOpen = { [weak self] in self?.panel.close(); openPhone() }
@@ -180,6 +194,15 @@ final class StatusItem: NSObject {
         item.button?.setAccessibilityLabel(title.map { "My Phone: " + $0 } ?? "My Phone")
     }
 
+    // Where the phone's sound and a call's sound play.
+    func showSoundState() {
+        model.soundAvailable = MacSound.shared.available
+        model.soundOnMac = MacSound.shared.playing
+        model.callActive = Calls.shared.active
+        model.callOnMac = Calls.shared.onMac
+        DispatchQueue.main.async { self.panel.fit() }
+    }
+
     private func showSound() {
         let name = { (input: Bool) -> String in
             let c = SoundChoice.all(input: input).first { $0.on }
@@ -225,6 +248,7 @@ final class StatusItem: NSObject {
         model.keep = PhoneLink.keep
         model.calls = UserDefaults.standard.bool(forKey: "calls")
         showSound()
+        showSoundState()
         checkPhone()
         let f = item.button?.window?.frame ?? .zero
         panel.open(topLeft: NSPoint(x: f.midX - 140, y: f.minY - 4))

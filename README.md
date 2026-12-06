@@ -58,6 +58,8 @@ My Phone lives in the menu bar, under the phone icon. Closing the phone window k
 | Back, Home, recent apps | Use the bar under the phone, or press **Esc** for Back |
 | Move the phone | Drag the bar under it, or the window buttons above it |
 | Volume, lock, phone screen off, landscape | Right-click the phone |
+| Choose where sound plays | **Sound on Mac** in the right-click menu or the menu bar, or **Sound plays on** in the phone's My Phone app. By itself, sound plays on the Mac while you use the phone there, and goes back to the phone when you pick it up |
+| Move a call between the Mac and the phone | The call pop-up, **Call on Mac** in the menu bar, or the phone's My Phone app |
 | Snap it to a side of the screen | Like any window; it keeps the phone's shape |
 | Send a file to the phone | Drop it on the phone; it goes to **From Mac** in the phone's storage |
 | Send something to the Mac | Share > **Send to Mac** on the phone |
@@ -71,7 +73,7 @@ When you pick up the phone and use it directly, the window pauses and the phone 
 
 ## If something's wrong
 
-- **The phone has no sound:** open the My Phone app on the phone and tap **Reset**. While the phone window is open, the phone's sound plays on the Mac instead.
+- **The phone has no sound:** its sound may be playing on the Mac. Choose **Phone** under **Sound plays on** in the My Phone app on the phone. If that doesn't help, tap **Reset**.
 - **Can't find your phone after it restarted:** open the My Phone app on the phone and tap **Reconnect**. That works on a Wi-Fi network you've used with your Mac; otherwise plug the phone in once.
 - **Can't find your phone otherwise:** check both are on the same Wi-Fi, and that **USB debugging** is still on. Some public Wi-Fi blocks devices from reaching each other; use the cable there.
 - **Can't turn on USB debugging (Samsung):** turn off **Auto Blocker** in **Settings > Security and privacy**.

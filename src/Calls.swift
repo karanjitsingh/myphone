@@ -112,6 +112,11 @@ final class Calls {
 
     func changeDevices() { audio?.reopen() }
 
+    var onMac: Bool { audio != nil }
+    var active: Bool { helper != nil && (model.phase == .talking || model.phase == .onPhone || model.phase == .answering) }
+    func talkOnMac() { if helper != nil, model.phase == .onPhone { answer() } }
+    func moveBack() { if onMac { moveToPhone(nil) } }
+
     static func askForMicrophone() { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
 
     // A call notification appeared on the phone. Also happens for apps like WhatsApp; then the helper finds no call and ends.
@@ -203,6 +208,7 @@ final class Calls {
             return
         }
         audio = a
+        MacSound.shared.update() // the call's sound replaces the phone's other sound
         model.since = Date()
         model.phase = .talking
         // Without it the caller hears nothing, so say so.
@@ -213,6 +219,7 @@ final class Calls {
         wanted = false
         audio?.stop()
         audio = nil
+        MacSound.shared.update()
         tell("stop")
         model.problem = why
         model.phase = .onPhone
@@ -223,6 +230,7 @@ final class Calls {
         stopRinging()
         audio?.stop()
         audio = nil
+        MacSound.shared.update()
         wanted = false
         if let f = input?.fileHandleForWriting { writing.async { try? f.close() } } // the phone's half ends with it
         input = nil

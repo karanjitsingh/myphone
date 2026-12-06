@@ -77,12 +77,25 @@ public class Agent {
                     if (line == null || !line.startsWith(secret + " ")) continue;
                     String cmd = line.substring(secret.length() + 1);
                     if ("reset".equals(cmd)) reset();
+                    // Moving the sound: done here at once where the phone can, and told to the Mac through the log,
+                    // which it follows (the Mac starts its own sound, and moves a call's).
+                    if ("sound phone".equals(cmd)) run("pkill -f '[c]om.genymobile.scrcpy.Server .*video=false'; log -t MyPhoneSound phone");
+                    if ("sound mac".equals(cmd)) run("log -t MyPhoneSound mac");
+                    if ("call phone".equals(cmd)) run("log -t MyPhoneSound callphone");
+                    if ("call mac".equals(cmd)) run("log -t MyPhoneSound callmac");
+                    if (cmd.startsWith("sound ") || cmd.startsWith("call ")) Thread.sleep(1500); // let the Mac act before answering
                     if ("status".equals(cmd)) {
                         recheck();
                         Thread.sleep(300); // a connection closed just now leaves the set
                     }
-                    boolean mirroring = !run("pgrep -f com.genymobile.scrcpy.Server").isEmpty();
-                    c.getOutputStream().write(("connected=" + sessions.size() + " mirroring=" + (mirroring ? 1 : 0) + "\n").getBytes());
+                    String servers = run("ps -A -o ARGS | grep '[c]om.genymobile.scrcpy.Server'"); // scrcpy says video=false for sound alone
+                    boolean mirroring = false;
+                    for (String l : servers.split("\n")) if (!l.isEmpty() && !l.contains("video=false")) mirroring = true;
+                    boolean sound = servers.contains("video=false");
+                    boolean call = !run("pgrep -f '^app_process / Call'").isEmpty();
+                    boolean callOnMac = call && new File("/data/local/tmp/myphone/call-on-mac").exists();
+                    c.getOutputStream().write(("connected=" + sessions.size() + " mirroring=" + (mirroring ? 1 : 0) + " sound=" + (sound ? "mac" : "phone")
+                        + " call=" + (!call ? "none" : callOnMac ? "mac" : "phone") + "\n").getBytes());
                 } catch (Exception e) { log("control: " + cause(e)); }
             }
         } catch (Exception e) { log("no control channel: " + cause(e)); }
