@@ -21,7 +21,7 @@ struct StatusView: View {
         VStack(spacing: 6) {
             if trouble.problem == nil {
                 HStack(spacing: 8) {
-                    Circle().fill(model.reachable == nil ? Color.gray : model.reachable! ? Color.green : Color.orange)
+                    Circle().fill(model.reachable == true ? Color.green : model.status.hasPrefix("Can't") ? Color.orange : Color.gray)
                         .frame(width: 8, height: 8)
                     Text(model.status).font(.system(size: 12, weight: .medium)).foregroundColor(.white.opacity(0.75))
                     Spacer(minLength: 0)
@@ -66,17 +66,18 @@ struct StatusView: View {
 // seconds, so reconnecting (the helper updating, a switch to the cable) doesn't flash the badge.
 final class Reach {
     static let shared = Reach()
-    private(set) var gone = false
-    private var connected = true, round = 0
+    private(set) var gone = true // until the phone first answers
+    private var connected = false, round = 0
     var onChange = {}
 
-    func set(_ c: Bool) {
+    // now: a direct answer (the menu asked the phone), so show it without waiting.
+    func set(_ c: Bool, now: Bool = false) {
         DispatchQueue.main.async { [self] in
-            guard c != connected else { return }
+            guard c != connected || (now && gone != !c) else { return }
             connected = c
             round += 1
             let r = round
-            if c { gone = false; onChange(); return }
+            if c || now { gone = !c; onChange(); return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [self] in
                 guard r == round else { return }
                 gone = true
@@ -165,9 +166,8 @@ final class StatusItem: NSObject {
         let title = problem ?? (looking ? "Looking for your phone" : Reach.shared.gone ? "Not connected" : nil)
         badge.isHidden = problem == nil
         lookingBadge.isHidden = !looking
-        // Not connected, and not trying to be (Keep connected is off): a dimmer phone, nothing to fix.
-        let idle = problem == nil && Reach.shared.gone && !PhoneLink.keep
-        item.button?.appearsDisabled = idle
+        // Not connected: a dimmer phone, with the dots on it while still looking.
+        item.button?.appearsDisabled = Reach.shared.gone
         item.button?.toolTip = title
         item.button?.setAccessibilityLabel(title.map { "My Phone: " + $0 } ?? "My Phone")
     }
@@ -191,7 +191,7 @@ final class StatusItem: NSObject {
         DispatchQueue.global().async { [self] in
             let phone = UserDefaults.standard.string(forKey: "phone")
             let ready = lines(["devices"], timeout: 3).filter { $0.count >= 2 && $0[1] == "device" && (phone == nil || belongs($0[0], to: phone!)) }
-            var status = "Not connected", ok = false
+            var status = PhoneLink.keep ? "Looking for your phone…" : "Not connected", ok = false
             if let s = ready.map({ $0[0] }).min(by: { rank($0) < rank($1) }) {
                 ok = lines(["-s", s, "shell", "echo ok"], timeout: 3).first?.first == "ok"
                 if ok { status = isWifi(s) ? "Connected by Wi-Fi" : "Connected by cable" }
@@ -204,7 +204,7 @@ final class StatusItem: NSObject {
                 guard mine == checks else { return }
                 model.status = status
                 model.reachable = ok
-                Reach.shared.set(ok)
+                Reach.shared.set(ok, now: true)
             }
         }
     }
