@@ -8,7 +8,7 @@ import Security
 // each side checking the other's certificate. adb then sees an ordinary phone, so nothing else changes.
 enum PhoneLink {
     static let serial = "127.0.0.1:47101"
-    static let version = "8" // change when Agent.java changes, so phones get the new one
+    static let version = "9" // change when Agent.java changes, so phones get the new one
     static let remote = "/data/local/tmp/myphone" // only the shell user can read it
     private static let port: UInt16 = 47101
     private static let queue = DispatchQueue(label: "link")

@@ -106,7 +106,8 @@ public class Agent {
     static void reset() {
         log("reset from the app");
         for (Session x : sessions) x.close();
-        try { run("pkill -f com.genymobile.scrcpy.Server; pkill -f 'app_process / Call'"); } catch (Exception e) { }
+        // Tell the Mac first, so it doesn't start the sound again once it sees its sound end.
+        try { run("log -t MyPhoneSound phone; log -t MyPhoneSound callphone; sleep 0.5; pkill -f '[c]om.genymobile.scrcpy.Server'; pkill -f '^app_process / Call'"); } catch (Exception e) { }
         try {
             Object audio = Phone.c("android.content.Context").getMethod("getSystemService", String.class).invoke(context, "audio");
             Phone.set(audio.getClass(), audio, "mApplicationContext", context);
