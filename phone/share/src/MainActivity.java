@@ -20,7 +20,8 @@ public class MainActivity extends Activity {
     boolean dark;
     int ink, soft, card, page, accent = 0xFF3E82F7;
     View dot;
-    TextView status, detail, reset, reconnect, resetNote, reconnectNote;
+    TextView status, detail, reset, reconnect;
+    View resetGap, reconnectGap;
     LinearLayout soundRow, callRow;
     TextView soundPhone, soundMac, callPhone, callMac;
     TextView soundLabel, callLabel;
@@ -75,6 +76,7 @@ public class MainActivity extends Activity {
         detail = text("", 15, soft, false);
         detail.setPadding(0, dp(10), 0, 0);
         box.addView(detail);
+        show(detail, false);
         // Where sound plays: chosen by itself (on the Mac while you use the phone there), or here.
         TextView[] two = new TextView[2];
         soundRow = choice("Sound plays on", two);
@@ -95,17 +97,17 @@ public class MainActivity extends Activity {
         TextView received = button("Received files", false);
         received.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openReceived(); } });
         root.addView(received);
-        root.addView(note("What your Mac sent to this phone, in the “From Mac” folder."));
+        root.addView(space(dp(12)));
         reset = button("Reset", true);
         reset.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { ask("reset"); } });
         root.addView(reset);
-        resetNote = note("Gives this phone its sound back if it's stuck. Stops mirroring and call sound here; your Mac reconnects by itself.");
-        root.addView(resetNote);
+        resetGap = space(dp(12));
+        root.addView(resetGap);
         reconnect = button("Reconnect", true);
         reconnect.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { reconnect(); } });
         root.addView(reconnect);
-        reconnectNote = note("Lets your Mac start My Phone again after this phone restarts. Works on Wi-Fi networks your Mac has used; otherwise plug into your Mac once.");
-        root.addView(reconnectNote);
+        reconnectGap = space(dp(12));
+        root.addView(reconnectGap);
         setContentView(root);
     }
 
@@ -150,8 +152,6 @@ public class MainActivity extends Activity {
         }.start();
     }
 
-    String lastNote = "";
-
     void show(String answer, boolean afterReset) {
         reset.setEnabled(true);
         reset.setAlpha(1);
@@ -169,36 +169,34 @@ public class MainActivity extends Activity {
         boolean callOnMac = wantCall != null ? wantCall.equals("mac") : c.equals("mac");
         pick(callPhone, callMac, callOnMac);
         callLabel.setText(wantCall == null ? "Call sound on" : wantCall.equals("mac") ? "Moving the call to your Mac…" : "Moving the call to this phone…");
-        if (!running) {
-            state(0xFFFF9F0A, "Not running", "My Phone's helper stopped, usually because this phone restarted.");
-        } else if (connected) {
-            state(0xFF30D158, "Connected to your Mac",
-                mirroring ? (onMac ? "Your Mac is showing this phone, and its sound plays there." : "Your Mac is showing this phone. Its sound plays here.")
-                    : "Notifications, calls and files go to your Mac.");
-        } else {
-            state(0xFF0A84FF, "Ready", "Waiting for your Mac. It connects when it's awake and on the same Wi-Fi.");
-        }
-        if (afterReset) lastNote = "Done. This phone has its sound back.";
-        if (!lastNote.isEmpty() && running) detail.setText(lastNote + " " + detailText);
+        if (!running) state(0xFFFF9F0A, "Not running");
+        else if (connected) state(0xFF30D158, "Connected to your Mac");
+        else state(0xFF0A84FF, "Waiting for your Mac");
+        if (afterReset) say("Sound is back on this phone.");
         show(reset, running);
-        show(resetNote, running);
+        show(resetGap, running);
         show(reconnect, !running);
-        show(reconnectNote, !running);
+        show(reconnectGap, !running);
     }
 
-    String detailText = "";
-
-    void state(int colour, String title, String text) {
+    void state(int colour, String title) {
         background(dot, colour, dp(7));
         status.setText(title);
-        detailText = text;
+    }
+
+    // A short line under the status, only to confirm something just done; gone after a few seconds.
+    int said;
+    void say(final String text) {
+        final int mine = ++said;
         detail.setText(text);
+        show(detail, true);
+        detail.postDelayed(new Runnable() { public void run() { if (mine == said) show(detail, false); } }, 5000);
     }
 
     void reconnect() {
         reconnect.setEnabled(false);
         reconnect.setAlpha(0.5f);
-        detail.setText("Asking your Mac to reconnect. This takes up to a minute.");
+        say("Reconnecting…");
         Intent i = new Intent("local.myphone.share.CHECK").setClassName("local.myphone.share", "local.myphone.share.Restart");
         try { getClass().getMethod("sendBroadcast", Intent.class).invoke(this, i); } catch (Exception e) { }
         new Thread() {
@@ -241,7 +239,7 @@ public class MainActivity extends Activity {
             i.setDataAndType(android.net.Uri.parse("content://com.android.externalstorage.documents/document/primary%3AFrom%20Mac"), "vnd.android.document/directory");
             i.addFlags(1); // read access
             startActivity(i);
-        } catch (Exception e) { detail.setText("Couldn't open the folder. It's “From Mac” in this phone's storage."); }
+        } catch (Exception e) { say("Couldn't open From Mac."); }
     }
 
     TextView label; // the last choice()'s label
@@ -310,12 +308,6 @@ public class MainActivity extends Activity {
         b.setPadding(0, dp(15), 0, dp(15));
         background(b, primary ? accent : card, dp(28));
         return b;
-    }
-
-    TextView note(String s) {
-        TextView t = text(s, 13, soft, false);
-        t.setPadding(dp(8), dp(8), dp(8), dp(24));
-        return t;
     }
 
     View space(int h) {
