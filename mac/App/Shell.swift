@@ -80,7 +80,7 @@ func lines(_ args: [String], timeout: Double = 10) -> [[String]] {
         .map { $0.split(separator: "\t").map { $0.trimmingCharacters(in: .whitespaces) } }
 }
 
-func close(_ p: Process) {
-    if p.isRunning { p.terminate() }
+func close(_ p: Process, file: String = #fileID, line: Int = #line) {
+    if p.isRunning { logger.notice("closing \(p.executableURL?.lastPathComponent ?? "", privacy: .public) (\(file, privacy: .public):\(line))"); p.terminate() }
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
 }

@@ -5,6 +5,7 @@
 #include <dlfcn.h>
 #include <math.h>
 #include <notify.h>
+#include <signal.h>
 #include <time.h>
 
 BOOL myphonePasscodeShowing(void); // window.m
@@ -321,6 +322,9 @@ static void style(NSWindow *w) {
 
 __attribute__((constructor)) static void setup(void) {
     unsetenv("DYLD_INSERT_LIBRARIES"); // don't pass this on to adb
+    // Once the stream has ended (paused, or the connection dropped) the window stays on its last picture, and anything
+    // still written to the closed connection (keyboard.m writes to it directly) must fail, not end the process.
+    signal(SIGPIPE, SIG_IGN);
     if (!objc_getClass("SDL3Cocoa_WindowListener")) return;
     notify_register_check("local.myphone.nav", &navToken);
     // Turn the phone's own screen off / on while mirroring continues.

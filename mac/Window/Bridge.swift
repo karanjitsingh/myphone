@@ -35,10 +35,13 @@ struct BridgeView: View {
     var body: some View {
         GeometryReader { g in
             ZStack {
-                Color.black.opacity(0.3)
+                // Opening: nothing behind worth showing, so solid like the phone window's own messages (window.m).
+                // Over a window that's changing connection: a dimmed blur of its last picture.
+                model.opening ? Color(white: 0.09) : Color.black.opacity(0.3)
                 if let p = model.problem { WarningView(problem: p, retry: model.onRetry) } else { VStack(spacing: 22) {
                     HStack(spacing: 14) {
-                        Image(systemName: "iphone").font(.system(size: 38, weight: .light))
+                        // Both ends the same width, so the middle one is centred.
+                        Image(systemName: "iphone").font(.system(size: 38, weight: .light)).frame(width: 56)
                         dots
                         ZStack {
                             Circle().fill(tint)
@@ -47,7 +50,7 @@ struct BridgeView: View {
                         .frame(width: 44, height: 44)
                         .shadow(color: tint.opacity(0.6), radius: 14)
                         dots
-                        Image(systemName: "laptopcomputer").font(.system(size: 38, weight: .light))
+                        Image(systemName: "laptopcomputer").font(.system(size: 38, weight: .light)).frame(width: 56)
                     }
                     Text(title).font(.system(size: 17, weight: .semibold))
                 }

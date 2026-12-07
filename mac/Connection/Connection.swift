@@ -31,7 +31,8 @@ final class ConnectionWatcher {
         self.onChange = onChange
         // scrcpy reports a lost connection before adb does.
         notify_register_dispatch("local.myphone.lost.\(pid)", &lostToken, .main) { [weak self] _ in
-            if let self = self, !self.stopped { self.onChange(isWifi(serial) ? .searching : .wifi) }
+            // Not when the stream was ended on purpose while paused.
+            if let self = self, !self.stopped, companion?.streamCut != true { self.onChange(isWifi(serial) ? .searching : .wifi) }
         }
         track()
     }

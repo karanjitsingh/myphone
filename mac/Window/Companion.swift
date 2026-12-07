@@ -4,8 +4,11 @@ import notify
 // Follows the scrcpy window: covers it with a message when the phone sends a
 // blank picture, and turns three-finger swipes into Back / Home.
 final class Companion: NSObject {
-    enum Blank { case none, asleep, passcode, hidden, paused }
+    enum Blank { case none, asleep, passcode, hidden, paused, continuing }
     private(set) var paused = false
+    // While paused, the video stream is ended to save the phone's battery; the window keeps its last picture
+    // (see scroll.m) until a click starts a new stream (resumeStream in Mirror.swift).
+    private(set) var streamCut = false
     private var current = Blank.none // what the phone itself reports
     private var touches: Process?
     private var touchBuffer = ""
@@ -103,7 +106,7 @@ final class Companion: NSObject {
             drops = Drops(serial: serial, pid: pid)
             clipboard = Clipboard(serial: serial, pid: pid, drops: drops)
         }
-        if paused { setNavKeys(2); show(.paused) } else { watchTouches() }
+        if paused { setNavKeys(2); show(.paused); cutStream(after: 1) } else { watchTouches() }
         let p = makeProcess("adb", ["-s", serial, "shell", Companion.script])
         let pipe = Pipe()
         p.standardOutput = pipe
@@ -125,7 +128,8 @@ final class Companion: NSObject {
     }
 
     // When only the connection is changing, the phone is left as it is.
-    func end(switching: Bool = false) {
+    // keepOverlay: leave the window's message up, for a window that stays on screen until the next one shows.
+    func end(switching: Bool = false, keepOverlay: Bool = false) {
         timer?.invalidate()
         stopSwipes()
         menu.close()
@@ -148,7 +152,7 @@ final class Companion: NSObject {
         notify_cancel(menuToken)
         if let a = awake, a.isRunning { a.terminate() }
         if let s = status, s.isRunning { s.terminate() }
-        overlay(.none)
+        if !keepOverlay { overlay(.none) }
         notify_cancel(overlayClickToken)
         notify_cancel(overlayLockToken)
         notify_cancel(navKeyToken)
@@ -160,7 +164,7 @@ final class Companion: NSObject {
 
     // Asks window.m to show a message over the phone, or none.
     private func overlay(_ b: Blank, title: String = "", detail: String = "") {
-        let kind = ["none", "asleep", "passcode", "hidden", "paused"][[Blank.none, .asleep, .passcode, .hidden, .paused].firstIndex(of: b)!]
+        let kind = ["none", "asleep", "passcode", "hidden", "paused", "continuing"][[Blank.none, .asleep, .passcode, .hidden, .paused, .continuing].firstIndex(of: b)!]
         let info = ["kind": kind, "title": title, "detail": detail]
         shown = info
         DistributedNotificationCenter.default().postNotificationName(Notification.Name("local.myphone.overlay.\(pid)"), object: nil,
@@ -327,7 +331,8 @@ final class Companion: NSObject {
         switch next {
         case .none: overlay(.none)
         case .asleep: overlay(next, title: "Phone is asleep", detail: "Click to wake it")
-        case .paused: overlay(next, title: "Paused", detail: "You're using your phone. Click to continue here.")
+        case .paused: overlay(next, title: "Paused", detail: "You're using your phone.")
+        case .continuing: overlay(next, title: "Continuing…")
         case .passcode: overlay(next, title: "Enter your passcode", detail: "Type it on your keyboard, then press Return")
         case .hidden:
             let app = appNames?[hiddenPackage]
@@ -480,6 +485,8 @@ final class Companion: NSObject {
         setNavKeys(2)
         phoneKeyboard(true)
         show(.paused)
+        // After what still goes through scrcpy: the keyboard unplugging, and the phone's screen coming back on.
+        cutStream(after: power ? 2.5 : 1)
         guard prefs.bool(forKey: "screenOff") else { return }
         if power {
             // The phone thinks it was awake, so that press put it to sleep. Wake it to its lock screen.
@@ -495,6 +502,7 @@ final class Companion: NSObject {
     @objc private func lockFromPause() {
         guard paused else { return }
         send(Companion.lockScript)
+        if streamCut { continueStream(); return }
         paused = false
         MacSound.shared.pausedChanged()
         phoneKeyboard(false)
@@ -509,6 +517,7 @@ final class Companion: NSObject {
             if blank == .asleep { wake() }
             return
         }
+        if streamCut { continueStream(); return }
         paused = false
         MacSound.shared.pausedChanged()
         phoneKeyboard(false)
@@ -518,6 +527,26 @@ final class Companion: NSObject {
         else if prefs.bool(forKey: "screenOff") { notify_post("local.myphone.screenoff") }
         show(current)
         watchTouches()
+    }
+
+    // Ends the window's video stream on the phone. scrcpy keeps the window up on its last picture and reports the
+    // connection lost, which the ConnectionWatcher ignores while streamCut is set. The sound runs apart (MacSound).
+    private func cutStream(after delay: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self = self, self.paused, !self.streamCut, !self.closing, keepsLastPicture, mirror?.processIdentifier == self.pid else { return }
+            // scrcpy keeps its last picture only once its window is up.
+            guard self.windowNumber != nil else { self.cutStream(after: 1); return }
+            self.streamCut = true
+            if let s = self.status, s.isRunning { s.terminate() } // nothing to follow on the phone meanwhile
+            self.send(stopWindowServer)
+            logger.notice("window: stream paused")
+        }
+    }
+
+    // A new stream replaces this window; it stays on its last picture until the new one shows.
+    private func continueStream() {
+        show(.continuing)
+        if !resumeStream() { show(.paused) }
     }
 
     private func wake() {

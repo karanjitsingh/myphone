@@ -85,6 +85,35 @@ func showBridge(_ link: Link) {
     bridge = Bridge(frame: c.lastFrame, link: link, inFront: wasFront, above: c.windowNumber)
 }
 
+// Ends the phone window's scrcpy server on the phone, leaving the sound's (MacSound), which runs with video=false.
+let stopWindowServer = "for p in $(pgrep -f '[c]om.genymobile.scrcpy.Server'); do grep -q video=false /proc/$p/cmdline || kill $p; done"
+
+// Whether the phone window keeps its last picture when its stream ends (scroll.m). It relies on this version's internals.
+let keepsLastPicture = URL(fileURLWithPath: bin + "scrcpy").resolvingSymlinksInPath().path.contains("/5.0.1/")
+
+// Starts a new stream for a window whose stream was ended while paused (Companion.cutStream), and continues on the Mac.
+// The old window stays on its last picture until the new one has appeared, as when the connection changes.
+// False if it can't now (already switching, or the window has gone).
+@discardableResult func resumeStream() -> Bool {
+    guard !switching, let p = mirror, p.isRunning, let c = companion, c.streamCut else {
+        logger.notice("window: can't continue now (switching: \(switching))")
+        return false
+    }
+    switching = true
+    cancelled = false
+    replaced.insert(p.processIdentifier)
+    watcher?.stop()
+    watcher = nil
+    let phone = UserDefaults.standard.string(forKey: "phone") ?? phoneID(c.serial)
+    let r = Resume(phone: phone, paused: false, frontmost: true, previousApp: nil, old: p)
+    c.end(switching: true, keepOverlay: true)
+    companion = nil
+    MacSound.shared.update()
+    logger.notice("window: stream continuing")
+    start(r)
+    return true
+}
+
 // Keeps the stand-in up until the new phone window has appeared.
 func finishSwitch(_ r: Resume, link: Link, waited: Double = 0) {
     guard let window = companion?.windowNumber else {
@@ -216,10 +245,10 @@ func start(_ resume: Resume? = nil) {
             p.environment?["MYPHONE_SCROLL"] = String(speed > 0 ? speed : 1.0)
         }
         if resume?.frontmost == false { p.environment?["SDL_WINDOW_ACTIVATE_WHEN_SHOWN"] = "0" }
-        // Freezing the last picture relies on this version's internals.
-        if URL(fileURLWithPath: bin + "scrcpy").resolvingSymlinksInPath().path.contains("/5.0.1/") { p.environment?["MYPHONE_FREEZE"] = "1" }
+        if keepsLastPicture { p.environment?["MYPHONE_FREEZE"] = "1" }
         // Stop the old session on the phone first, so the two don't compete for sound.
-        if resume?.old != nil { quiet(["-s", serial, "shell", "pkill -f '[c]om.genymobile.scrcpy.Server'; sleep 0.3"]) }
+        // Only the window's: the sound's (video=false) runs on.
+        if resume?.old != nil { quiet(["-s", serial, "shell", stopWindowServer + "; sleep 0.3"]) }
         let turn = Launches.reserve() // never right after another scrcpy started; see Launches
         if turn > 0 { Thread.sleep(forTimeInterval: turn) }
         let launched = Date()
@@ -245,6 +274,7 @@ func start(_ resume: Resume? = nil) {
         p.waitUntilExit()
         let status = p.terminationReason == .exit ? p.terminationStatus : 0
         let ranFor = Date().timeIntervalSince(launched)
+        logger.notice("window: scrcpy ended, \(p.terminationReason == .exit ? "status" : "signal", privacy: .public) \(p.terminationStatus) after \(Int(ranFor)) s")
         var next: Resume?
         var taken = false
         DispatchQueue.main.sync {

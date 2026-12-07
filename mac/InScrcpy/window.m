@@ -259,8 +259,10 @@ static NSPanel *floatingPanel(NSRect r, CGFloat radius, NSView *content) {
 @interface PhoneOverlay : NSView
 @property(strong) NSTextField *title, *detail, *dots, *hint;
 @property(strong) NSLayoutConstraint *twoLines; // the passcode's message keeps two lines' room, so nothing moves
-@property(strong) NSButton *lock;
+@property(strong) NSButton *lock, *go;
 @property(strong) NSImageView *icon;
+@property(strong) NSImage *lockImage, *phoneImage;
+@property(strong) NSProgressIndicator *spin;
 @property(copy) NSString *kind;
 @end
 
@@ -301,7 +303,22 @@ static void tell(const char *what) {
     // For the passcode: a lock, and a dot for each key typed (the keys themselves go straight to the phone).
     NSImageSymbolConfiguration *big = [[NSImageSymbolConfiguration configurationWithPointSize:30 weight:NSFontWeightMedium]
         configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor]]];
-    _icon = [NSImageView imageViewWithImage:[[NSImage imageWithSystemSymbolName:@"lock.fill" accessibilityDescription:nil] imageWithSymbolConfiguration:big]];
+    _lockImage = [[NSImage imageWithSystemSymbolName:@"lock.fill" accessibilityDescription:nil] imageWithSymbolConfiguration:big];
+    _phoneImage = [[NSImage imageWithSystemSymbolName:@"iphone" accessibilityDescription:nil] imageWithSymbolConfiguration:big];
+    _icon = [NSImageView imageViewWithImage:_lockImage];
+    // Paused: the way back, plainly a button. Clicking anywhere else on the message does the same.
+    _go = [NSButton buttonWithTitle:@"Continue here" target:self action:@selector(goPressed)];
+    _go.attributedTitle = [[NSAttributedString alloc] initWithString:@"Continue here" attributes:@{
+        NSForegroundColorAttributeName: NSColor.whiteColor, NSFontAttributeName: [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold]}];
+    _go.bordered = NO;
+    _go.wantsLayer = YES;
+    _go.layer.backgroundColor = NSColor.systemBlueColor.CGColor;
+    _go.layer.cornerRadius = 18;
+    _spin = [NSProgressIndicator new];
+    _spin.style = NSProgressIndicatorStyleSpinning;
+    _spin.controlSize = NSControlSizeSmall;
+    _spin.displayedWhenStopped = NO;
+    _spin.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]; // light on the dark message
     _dots = [NSTextField labelWithString:@""];
     _dots.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightBold]; // 25% under the 22 they were
     _dots.textColor = NSColor.whiteColor;
@@ -311,11 +328,12 @@ static void tell(const char *what) {
     _hint.font = [NSFont systemFontOfSize:12];
     _hint.textColor = [NSColor colorWithWhite:0.5 alpha:1];
     _hint.alignment = NSTextAlignmentCenter;
-    NSStackView *stack = [NSStackView stackViewWithViews:@[_icon, _title, _dots, _detail, _lock, _hint]];
+    NSStackView *stack = [NSStackView stackViewWithViews:@[_icon, _title, _dots, _detail, _spin, _go, _lock, _hint]];
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
     stack.spacing = 8;
     [stack setCustomSpacing:16 afterView:_icon];
     [stack setCustomSpacing:18 afterView:_detail];
+    [stack setCustomSpacing:10 afterView:_go];
     [stack setCustomSpacing:28 afterView:_lock];
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:stack];
@@ -325,12 +343,15 @@ static void tell(const char *what) {
         [_detail.widthAnchor constraintLessThanOrEqualToConstant:240],
         [_detail.widthAnchor constraintLessThanOrEqualToAnchor:self.widthAnchor constant:-48],
         [_title.widthAnchor constraintLessThanOrEqualToAnchor:self.widthAnchor constant:-32],
-        [_lock.widthAnchor constraintEqualToConstant:140],
-        [_lock.heightAnchor constraintEqualToConstant:36]]];
+        [_lock.widthAnchor constraintEqualToConstant:150],
+        [_lock.heightAnchor constraintEqualToConstant:36],
+        [_go.widthAnchor constraintEqualToConstant:150],
+        [_go.heightAnchor constraintEqualToConstant:36]]];
     _twoLines = [_detail.heightAnchor constraintEqualToConstant:ceil([[NSLayoutManager new] defaultLineHeightForFont:_detail.font] * 2)];
     return self;
 }
 - (void)lockPressed { tell("lock"); }
+- (void)goPressed { tell("click"); }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
 - (void)mouseDown:(NSEvent *)e { tell("click"); }
 - (void)rightMouseDown:(NSEvent *)e { notify_post("local.myphone.menu"); }
@@ -385,16 +406,22 @@ static void showOverlay(NSWindow *w, NSDictionary *info) {
         overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         [w.contentView addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
     }
-    BOOL paused = [kind isEqualToString:@"paused"]; // see-through while paused, solid when the picture underneath is blank
-    overlay.layer.backgroundColor = paused ? [NSColor colorWithWhite:0 alpha:0.6].CGColor : [NSColor colorWithWhite:0.09 alpha:1].CGColor;
+    // Solid, always: while paused the stream is ended, and a still picture under a message looks frozen.
+    BOOL paused = [kind isEqualToString:@"paused"], continuing = [kind isEqualToString:@"continuing"];
+    overlay.layer.backgroundColor = [NSColor colorWithWhite:0.09 alpha:1].CGColor;
     overlay.title.stringValue = info[@"title"] ?: @"";
     overlay.detail.stringValue = info[@"detail"] ?: @"";
-    overlay.detail.textColor = [NSColor colorWithWhite:paused ? 0.92 : 0.72 alpha:1];
-    overlay.lock.hidden = !paused;
+    overlay.detail.hidden = overlay.detail.stringValue.length == 0;
+    overlay.detail.textColor = [NSColor colorWithWhite:0.72 alpha:1];
+    overlay.lock.hidden = overlay.go.hidden = !paused;
+    if (continuing) [overlay.spin startAnimation:nil]; else [overlay.spin stopAnimation:nil];
+    overlay.spin.hidden = !continuing;
     BOOL passcode = [kind isEqualToString:@"passcode"];
     if (passcode && ![overlay.kind isEqualToString:@"passcode"]) { typed = 0; checking = NO; } // a fresh lock screen
     overlay.kind = kind;
-    overlay.icon.hidden = overlay.hint.hidden = !passcode;
+    overlay.hint.hidden = !passcode;
+    overlay.icon.hidden = !(passcode || paused || continuing);
+    overlay.icon.image = passcode ? overlay.lockImage : overlay.phoneImage;
     overlay.twoLines.active = passcode;
     if (passcode) {
         overlay.title.stringValue = @"Enter your passcode";
