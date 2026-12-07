@@ -1,6 +1,6 @@
 # My Phone
 
-See and use your Android phone on your Mac.
+Your Android phone, in a window on your Mac. Use its apps, hear its sound, answer its calls and get its notifications, all without picking it up.
 
 ![The phone on the Mac, with the menu bar menu and the right-click menu](docs/phone.png)
 
