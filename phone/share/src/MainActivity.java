@@ -23,7 +23,11 @@ public class MainActivity extends Activity {
     TextView status, detail, reset, reconnect, resetNote, reconnectNote;
     LinearLayout soundRow, callRow;
     TextView soundPhone, soundMac, callPhone, callMac;
-    String sound = "", call = ""; // where the Mac last said they are
+    TextView soundLabel, callLabel;
+    // A move asked for here, shown at once and held until the phone confirms it (or 10 seconds pass): the regular
+    // status checks would otherwise show the old place while the Mac is still moving the sound.
+    String wantSound, wantCall;
+    long wantSoundUntil, wantCallUntil;
     volatile boolean visible;
 
     @Override protected void onCreate(Bundle state) {
@@ -74,12 +78,12 @@ public class MainActivity extends Activity {
         // Where sound plays: chosen by itself (on the Mac while you use the phone there), or here.
         TextView[] two = new TextView[2];
         soundRow = choice("Sound plays on", two);
-        soundPhone = two[0]; soundMac = two[1];
+        soundPhone = two[0]; soundMac = two[1]; soundLabel = label;
         soundPhone.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { move("sound", "phone"); } });
         soundMac.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { move("sound", "mac"); } });
         box.addView(soundRow);
         callRow = choice("Call sound on", two);
-        callPhone = two[0]; callMac = two[1];
+        callPhone = two[0]; callMac = two[1]; callLabel = label;
         callPhone.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { move("call", "phone"); } });
         callMac.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { move("call", "mac"); } });
         box.addView(callRow);
@@ -87,7 +91,11 @@ public class MainActivity extends Activity {
         show(callRow, false);
         root.addView(box);
 
-        root.addView(space(dp(28)));
+        root.addView(space(dp(20)));
+        TextView received = button("Received files", false);
+        received.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openReceived(); } });
+        root.addView(received);
+        root.addView(note("What your Mac sent to this phone, in the “From Mac” folder."));
         reset = button("Reset", true);
         reset.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { ask("reset"); } });
         root.addView(reset);
@@ -150,10 +158,17 @@ public class MainActivity extends Activity {
         boolean running = answer != null, connected = running && !answer.contains("connected=0"), mirroring = running && answer.contains("mirroring=1");
         boolean onMac = running && answer.contains("sound=mac");
         String c = !running || answer.contains("call=none") || !answer.contains("call=") ? "none" : answer.contains("call=mac") ? "mac" : "phone";
+        long now = System.currentTimeMillis();
+        if (wantSound != null && (now > wantSoundUntil || wantSound.equals(onMac ? "mac" : "phone") || !mirroring)) wantSound = null;
+        if (wantCall != null && (now > wantCallUntil || wantCall.equals(c) || c.equals("none"))) wantCall = null;
+        if (wantSound != null) onMac = wantSound.equals("mac");
         show(soundRow, connected && mirroring);
         pick(soundPhone, soundMac, onMac);
+        soundLabel.setText(wantSound == null ? "Sound plays on" : wantSound.equals("mac") ? "Moving sound to your Mac…" : "Moving sound to this phone…");
         show(callRow, connected && !c.equals("none"));
-        pick(callPhone, callMac, c.equals("mac"));
+        boolean callOnMac = wantCall != null ? wantCall.equals("mac") : c.equals("mac");
+        pick(callPhone, callMac, callOnMac);
+        callLabel.setText(wantCall == null ? "Call sound on" : wantCall.equals("mac") ? "Moving the call to your Mac…" : "Moving the call to this phone…");
         if (!running) {
             state(0xFFFF9F0A, "Not running", "My Phone's helper stopped, usually because this phone restarted.");
         } else if (connected) {
@@ -196,17 +211,48 @@ public class MainActivity extends Activity {
 
     // Moves sound or a call's sound, through the helper, which tells the Mac. Shows the choice at once.
     void move(String what, String where) {
-        if (what.equals("sound")) pick(soundPhone, soundMac, where.equals("mac"));
-        else pick(callPhone, callMac, where.equals("mac"));
+        long until = System.currentTimeMillis() + 10000;
+        if (what.equals("sound")) {
+            if (where.equals(wantSound)) return; // already on its way
+            wantSound = where; wantSoundUntil = until;
+            pick(soundPhone, soundMac, where.equals("mac"));
+            soundLabel.setText(where.equals("mac") ? "Moving sound to your Mac…" : "Moving sound to this phone…");
+        } else {
+            if (where.equals(wantCall)) return;
+            wantCall = where; wantCallUntil = until;
+            pick(callPhone, callMac, where.equals("mac"));
+            callLabel.setText(where.equals("mac") ? "Moving the call to your Mac…" : "Moving the call to this phone…");
+        }
         ask(what + " " + where);
     }
 
-    // A label and a two-part switch: Phone | Mac. The halves come back in two.
-    LinearLayout choice(String label, TextView[] two) {
+    // The folder in the phone's own file manager: Samsung's My Files where there is one, else Android's Files.
+    void openReceived() {
+        String path = "/storage/emulated/0/From Mac";
+        new File(path).mkdirs();
+        try {
+            Intent i = new Intent("samsung.myfiles.intent.action.LAUNCH_MY_FILES");
+            i.putExtra("samsung.myfiles.intent.extra.START_PATH", path);
+            startActivity(i);
+            return;
+        } catch (Exception e) { }
+        try {
+            Intent i = new Intent("android.intent.action.VIEW");
+            i.setDataAndType(android.net.Uri.parse("content://com.android.externalstorage.documents/document/primary%3AFrom%20Mac"), "vnd.android.document/directory");
+            i.addFlags(1); // read access
+            startActivity(i);
+        } catch (Exception e) { detail.setText("Couldn't open the folder. It's “From Mac” in this phone's storage."); }
+    }
+
+    TextView label; // the last choice()'s label
+
+    // A label and a two-part switch: Phone | Mac. The halves come back in two, the label in label.
+    LinearLayout choice(String text, TextView[] two) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(0, dp(18), 0, 0);
-        TextView l = text(label, 13, soft, false);
+        TextView l = text(text, 13, soft, false);
+        label = l;
         l.setPadding(dp(2), 0, 0, dp(8));
         row.addView(l);
         LinearLayout pair = new LinearLayout(this);
