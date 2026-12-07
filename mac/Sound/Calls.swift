@@ -77,7 +77,7 @@ private final class CallHost: NSHostingView<CallView> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-// Answers the phone's calls on the Mac. The phone's half is phone/Call.java.
+// Answers the phone's calls on the Mac. The phone's half is phone/helper/Call.java.
 final class Calls {
     static let shared = Calls()
     let model = CallModel()

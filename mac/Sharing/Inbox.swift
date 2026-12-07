@@ -1,7 +1,7 @@
 import AppKit
 import UserNotifications
 
-// Collects what "Send to Mac" on the phone left in its outbox (see phone/share).
+// Collects what "Send to Mac" on the phone left in its outbox (see phone/app).
 enum Inbox {
     private static let outbox = "/sdcard/Android/data/local.myphone.share/files/outbox"
     private static let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("My Phone")

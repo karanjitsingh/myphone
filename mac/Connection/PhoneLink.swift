@@ -3,7 +3,7 @@ import Network
 import Security
 
 // Reaches the phone without wireless debugging, so Android never asks whether to trust a network.
-// A small program on the phone (phone/Agent.java), started over adb, listens on Wi-Fi for this Mac only.
+// A small program on the phone (phone/helper/Agent.java), started over adb, listens on Wi-Fi for this Mac only.
 // Here, adb connects to 127.0.0.1:47101, and each connection is passed to the phone inside TLS, with
 // each side checking the other's certificate. adb then sees an ordinary phone, so nothing else changes.
 enum PhoneLink {

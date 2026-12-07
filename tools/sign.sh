@@ -1,9 +1,9 @@
 #!/bin/bash
 # Signs with a certificate made just for this app, so macOS remembers its permissions between builds.
-# It's kept in signing.keychain-db here (not in git), apart from your own keychain.
+# It's kept in signing.keychain-db at the top of the project (not in git), apart from your own keychain.
 # Usage: sign.sh <file or app>...
 set -euo pipefail
-K="$(cd "$(dirname "$0")" && pwd)/signing.keychain-db"
+K="$(cd "$(dirname "$0")/.." && pwd)/signing.keychain-db"
 if [ ! -e "$K" ]; then
   t=$(mktemp -d)
   cat > "$t/c.cnf" <<'C'

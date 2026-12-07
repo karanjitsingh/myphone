@@ -16,20 +16,20 @@ xcode-select -p >/dev/null 2>&1 || { echo "Install Apple's command line tools fi
 
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$RES/icons" build/icon.iconset
-cp Info.plist "$APP/Contents/"
+cp mac/Info.plist "$APP/Contents/"
 
-cp phone/phone.jar phone/share.apk "$RES/" # built by phone/build.sh and phone/share/build.sh
+cp phone/phone.jar phone/share.apk "$RES/" # built by phone/helper/build.sh and phone/app/build.sh
 
-swiftc icon.swift -o build/icon
+swiftc tools/icon.swift -o build/icon
 build/icon build
 iconutil -c icns build/icon.iconset -o "$RES/icon.icns"
 cp build/icon.iconset/icon_256x256.png "$RES/icons/scrcpy.png"
 cp "$(brew --prefix scrcpy)/share/icons/hicolor/256x256/apps/disconnected.png" "$RES/icons/"
 
-clang -O2 -mmacosx-version-min=14.0 -dynamiclib -fobjc-arc -I"$(brew --prefix sdl3)/include" -framework AppKit -framework QuartzCore src/*.m -o "$RES/scroll.dylib"
-swiftc -O -target arm64-apple-macos14.0 src/*.swift -o "$APP/Contents/MacOS/MyPhone"
-./sign.sh "$RES/scroll.dylib"
-./sign.sh "$APP"
+clang -O2 -mmacosx-version-min=14.0 -dynamiclib -fobjc-arc -I"$(brew --prefix sdl3)/include" -framework AppKit -framework QuartzCore mac/InScrcpy/*.m -o "$RES/scroll.dylib"
+swiftc -O -target arm64-apple-macos14.0 mac/*/*.swift -o "$APP/Contents/MacOS/MyPhone"
+tools/sign.sh "$RES/scroll.dylib"
+tools/sign.sh "$APP"
 
 if [ "${1:-}" = share ]; then
   mkdir "build/My Phone"
