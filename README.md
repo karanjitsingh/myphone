@@ -1,6 +1,6 @@
 # My Phone
 
-Your Android phone, in a window on your Mac. Use its apps, hear its sound, answer its calls and get its notifications, all without picking it up.
+Android phone mirroring for Mac.
 
 ![The phone on the Mac, with the menu bar menu and the right-click menu](docs/phone.png)
 
@@ -11,7 +11,7 @@ Your Android phone, in a window on your Mac. Use its apps, hear its sound, answe
 - Answer phone calls on the Mac (experimental)
 - Works on any Wi-Fi the Mac and phone share, over its own encrypted link: the phone never asks you to trust a network
 
-## What you need
+## Requirements
 
 - A Mac with Apple silicon (M1 or newer) and macOS 14 or newer
 - A phone with Android 11 or newer
