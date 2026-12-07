@@ -2,8 +2,6 @@ import AppKit
 import UserNotifications
 import os
 
-let logger = Logger(subsystem: "local.myphone", category: "app") // never logs notification text
-
 // Names of the phone's apps, remembered between launches.
 enum AppNames {
     private static let lock = NSLock()

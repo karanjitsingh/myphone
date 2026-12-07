@@ -39,14 +39,17 @@ Wireless debugging stays off. `phone/Agent.java` is a small helper, started over
 
 ## Where things are
 
-- `src/main.swift`: launch, finding the phone, starting scrcpy (from a copy inside `~/Library/Caches/local.myphone/My Phone.app`, so it has the right name and icon), sleep and wake
+- `src/main.swift`: launch, sleep and wake
+- `src/Mirror.swift`: the phone window: starting scrcpy (from a copy inside `~/Library/Caches/local.myphone/My Phone.app`, so it has the right name and icon), opening, bringing forward, moving to another connection; `Launches`
+- `src/Shell.swift`: running adb and other tools (`lines`, `quiet`, `makeProcess`), the log, scrcpy's log file
 - `src/PhoneLink.swift`, `phone/Agent.java`: the encrypted link and the helper on the phone
 - `src/Setup.swift`: first-time setup. `Facts.step` decides which step shows.
 - `src/Companion.swift`: follows the phone window; pausing, locking, the right-click menu
-- `src/Connection.swift`, `Bridge.swift`, `Warning.swift`: dropped connections and what's shown meanwhile
+- `src/Connection.swift`: finding the phone (`findPhone`), whether it answers (`Reach`), watching for a dropped or better connection
+- `src/Bridge.swift`, `Warning.swift`: what's shown while the connection changes or fails
 - `src/StatusItem.swift`, `MenuPanel.swift`: menu bar menu and right-click menu
 - `src/Notifications.swift`, `AppIcons.swift`: the phone's notifications
-- `src/MacSound.swift`: the phone's sound on the Mac, a separate scrcpy with no video or window (the phone window runs with `--no-audio`), started and stopped as the phone is used on the Mac, paused, or moved by hand. The phone app moves it through the helper, which logs to the `MyPhoneSound` tag that the Mac's notification stream follows. Two scrcpy at once need their own ports (window 27183-27191, sound 27192-27199) and launches at least 3 seconds apart: scrcpy deletes its server file from the phone just after starting, so one starting at that moment fails (`Launches` in MacSound.swift).
+- `src/MacSound.swift`: the phone's sound on the Mac, a separate scrcpy with no video or window (the phone window runs with `--no-audio`), started and stopped as the phone is used on the Mac, paused, or moved by hand. The phone app moves it through the helper, which logs to the `MyPhoneSound` tag that the Mac's notification stream follows. Two scrcpy at once need their own ports (window 27183-27191, sound 27192-27199) and launches at least 3 seconds apart: scrcpy deletes its server file from the phone just after starting, so one starting at that moment fails (`Launches` in Mirror.swift).
 - `src/Calls.swift`, `CallAudio.swift`, `SoundDevices.swift`, `phone/Call.java`: phone calls
 - `src/Clipboard.swift`, `Drops.swift`, `Inbox.swift`: clipboard and files
 - `phone/share/`: the My Phone app on the phone (status, Reset, Reconnect, Send to Mac, restart recovery)

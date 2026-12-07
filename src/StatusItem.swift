@@ -73,31 +73,6 @@ struct StatusView: View {
     }
 }
 
-// Whether the phone answers, as the background listener and the menu last found. Says it's gone only after a few
-// seconds, so reconnecting (the helper updating, a switch to the cable) doesn't flash the badge.
-final class Reach {
-    static let shared = Reach()
-    private(set) var gone = true // until the phone first answers
-    private var connected = false, round = 0
-    var onChange = {}
-
-    // now: a direct answer (the menu asked the phone), so show it without waiting.
-    func set(_ c: Bool, now: Bool = false) {
-        DispatchQueue.main.async { [self] in
-            guard c != connected || (now && gone == c) else { return }
-            connected = c
-            round += 1
-            let r = round
-            if c || now { gone = !c; onChange(); return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [self] in
-                guard r == round else { return }
-                gone = true
-                onChange()
-            }
-        }
-    }
-}
-
 // The menu bar icon. The app lives here, whether or not the phone window is open.
 final class StatusItem: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)

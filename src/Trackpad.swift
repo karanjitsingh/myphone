@@ -8,7 +8,6 @@ private typealias Callback = @convention(c) (UnsafeMutableRawPointer?, UnsafeMut
 private var handler: ((Swipe) -> Void)?
 private var origin: (x: Float, y: Float)?
 private var finished = false // ignore everything until all fingers lift
-var onTouches: (([(x: Float, y: Float)]) -> Void)? // used for testing
 
 private let contact: Callback = { _, data, count, _, _ in
     var t: [(x: Float, y: Float)] = []
@@ -21,7 +20,6 @@ private let contact: Callback = { _, data, count, _, _ in
             }
         }
     }
-    onTouches?(t)
     if t.isEmpty { origin = nil; finished = false; return 0 }
     if t.count > 3 { finished = true }
     guard t.count == 3, !finished else { origin = nil; return 0 }

@@ -108,20 +108,3 @@ final class MacSound {
         logger.notice("sound: on the phone")
     }
 }
-
-// scrcpy deletes its server file from the phone just after it starts. A second scrcpy starting at that moment finds
-// the file gone and fails (tested: 4 of 10 at half a second apart; all passed together or 3 seconds apart). So every
-// scrcpy launch, the window's and the sound's, takes a turn at least 3 seconds after the last.
-enum Launches {
-    private static var last = Date.distantPast
-    private static let lock = NSLock()
-
-    // Seconds to wait before launching. Reserves the turn, so call it only when about to launch.
-    static func reserve() -> TimeInterval {
-        lock.lock()
-        defer { lock.unlock() }
-        let at = max(Date(), last.addingTimeInterval(3))
-        last = at
-        return at.timeIntervalSinceNow
-    }
-}

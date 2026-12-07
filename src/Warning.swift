@@ -105,3 +105,8 @@ func windowOf(_ pid: pid_t) -> (number: Int, frame: NSRect)? {
     }
     return nil
 }
+
+// Shows the problem on the menu bar icon, and over the phone window if one is still open.
+func warn(_ title: String, _ detail: String, connection: Bool = true, _ resume: Resume? = nil) {
+    DispatchQueue.main.async { Trouble.shared.show(Problem(title: title, detail: detail, connection: connection), resume) }
+}

@@ -72,3 +72,59 @@ final class ConnectionWatcher {
         }
     }
 }
+
+// Returns a ready device's serial, or whether one is waiting for approval.
+func findPhone(_ phone: String?, avoid: String? = nil) -> (serial: String?, unauthorized: Bool) {
+    quiet(["start-server"])
+    var unauthorized = false, dead = 0
+    for attempt in 0..<24 {
+        let devices = lines(["devices"]).filter { $0.count >= 2 }
+        // A dropped connection can stay listed for a moment.
+        let ready = devices.filter { $0[1] == "device" && (attempt > 5 || $0[0] != avoid) && (phone == nil || belongs($0[0], to: phone!)) }
+        if let d = ready.min(by: { rank($0[0]) < rank($1[0]) }) {
+            if answers(d[0]) { return (d[0], false) }
+            dead += 1
+            if dead == 3 { break }
+            Thread.sleep(forTimeInterval: 1.5)
+            continue
+        }
+        unauthorized = devices.contains { $0[1] == "unauthorized" }
+        if attempt == 2 { PhoneLink.connect() } // the phone was asked for, so connect even if Keep connected is off
+        // Nothing that could be the phone: no cable, the link not answering, no wireless debugging. Say so soon.
+        if attempt >= 10, !unauthorized, !devices.contains(where: { !PhoneLink.isLink($0[0]) || $0[1] != "offline" }),
+           !lines(["mdns", "services"]).contains(where: { $0.count >= 3 && $0[1].contains("_adb-tls-connect") }) { break }
+        // adb normally reconnects to paired phones by itself; nudge it if not.
+        if attempt >= 6 && attempt % 2 == 0 {
+            for s in lines(["mdns", "services"]) where s.count >= 3 && s[1].contains("_adb-tls-connect") {
+                quiet(["connect", s[2]])
+            }
+        }
+        Thread.sleep(forTimeInterval: 0.5)
+    }
+    return (nil, unauthorized)
+}
+
+// Whether the phone answers, as the background listener and the menu last found. Says it's gone only after a few
+// seconds, so reconnecting (the helper updating, a switch to the cable) doesn't flash the badge.
+final class Reach {
+    static let shared = Reach()
+    private(set) var gone = true // until the phone first answers
+    private var connected = false, round = 0
+    var onChange = {}
+
+    // now: a direct answer (the menu asked the phone), so show it without waiting.
+    func set(_ c: Bool, now: Bool = false) {
+        DispatchQueue.main.async { [self] in
+            guard c != connected || (now && gone == c) else { return }
+            connected = c
+            round += 1
+            let r = round
+            if c || now { gone = !c; onChange(); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [self] in
+                guard r == round else { return }
+                gone = true
+                onChange()
+            }
+        }
+    }
+}
