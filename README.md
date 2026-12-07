@@ -69,7 +69,7 @@ My Phone lives in the menu bar, under the phone icon. Closing the phone window k
 
 When you pick up the phone and use it directly, the window pauses and the phone keeps its own keyboard.
 
-**On the phone,** the **My Phone** app shows whether it's connected to your Mac.
+**On the phone,** the **My Phone** app shows whether it's connected to your Mac, moves the sound, and opens **Received files** (the **From Mac** folder).
 
 ## If something's wrong
 
